@@ -1711,7 +1711,10 @@ _RENDERED_HTML = r"""<!DOCTYPE html>
   .card.collapsed .card-head { border-bottom: none; padding-bottom: 0; align-items: center; }
   .card.collapsed .path-row,
   .card.collapsed .mula-details,
+  .card.collapsed .card-file-tree,
   .card.collapsed > :not(.card-head) { display: none; }
+  .collapse-file-hint { display: none; font-family: monospace; font-size: 11px; font-weight: 500; color: var(--muted); }
+  .card.collapsed .collapse-file-hint { display: inline; }
   .collapse-summary {
     display: none;
     align-items: center;
@@ -1781,6 +1784,26 @@ _RENDERED_HTML = r"""<!DOCTYPE html>
   }
   .card-section { font-family: var(--dev); font-size: calc(var(--dev-font-size) - 4px); color: var(--muted); margin-left: 8px; }
   .path-row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-top: 4px; font-family: monospace; font-size: 11px; }
+  .card-file-tree { margin-top: 4px; }
+  .card-file-tree > summary { padding: 2px 6px; font-size: 11.5px; }
+  .card-tree-leaf {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 5px;
+    padding: 1px 4px;
+    font-family: monospace;
+    font-size: 12px;
+    color: var(--blue);
+    font-weight: 600;
+    word-break: break-all;
+  }
+  .card-tree-role {
+    font-family: system-ui, sans-serif;
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--muted);
+  }
 
   .vp-box {
     background: var(--surface-2);
@@ -3085,6 +3108,77 @@ function _vpBlockKey(it) {
   return `${fp}::${cid}`;
 }
 
+function _splitCommonDirPrefix(paths) {
+  const normList = paths.map(p => String(p || "").replace(/\\/g, "/"));
+  const leadingSlash = normList.every(p => p.startsWith("/"));
+  const segsList = normList.map(p => p.split("/").filter(Boolean));
+  if (segsList.length < 2 || segsList.some(s => s.length < 2)) {
+    return { prefix: "", suffixes: normList };
+  }
+  const dirsList = segsList.map(s => s.slice(0, -1));
+  let k = 0;
+  while (dirsList.every(d => k < d.length && d[k] === dirsList[0][k])) k++;
+  if (k < 1) return { prefix: "", suffixes: normList };
+  const prefix = (leadingSlash ? "/" : "") + dirsList[0].slice(0, k).join("/");
+  return { prefix, suffixes: segsList.map(s => s.slice(k).join("/")) };
+}
+
+function _rfStatusPillHtml(rf) {
+  if (!rf) return "";
+  const gs = String(rf.git_status || "clean").trim() || "clean";
+  const cls = gs === "clean" ? "pill-clean" : "pill-dirty";
+  return `<span class="stat-pill ${cls}" style="padding:1px 6px; font-weight:500;" title="${esc(rf.path || "")}">${esc(gs)}</span>`;
+}
+
+function _renderCardHeadFilesHtml(it, idx, pageOffset) {
+  const relFiles = it.relevant_files || [];
+  const primaryFile = it.vp_file || it.display_file || "";
+  let primaryIdx = relFiles.findIndex(rf =>
+    (primaryFile && rf.path === primaryFile) ||
+    (rf.role === "विश्वास-प्रस्तुतिः" && (rf.vishvasa_rel || rf.short) === it.rel_path)
+  );
+  if (primaryIdx < 0 && relFiles.length) primaryIdx = 0;
+  const primaryRf = primaryIdx >= 0 ? relFiles[primaryIdx] : null;
+  const primaryTarget = primaryFile || primaryRf?.path || "";
+  const pairIdx = relFiles.findIndex((rf, rfi) =>
+    rfi !== primaryIdx && rf.path !== primaryTarget && (rf.role === "सर्वाष् टीकाः / पद-पाठः" || relFiles.length === 2)
+  );
+  const pairRf = pairIdx >= 0 ? relFiles[pairIdx] : null;
+  const primaryDisp = primaryRf ? (primaryRf.vishvasa_rel || primaryRf.short || it.rel_path || primaryTarget) : (it.rel_path || primaryTarget);
+  const pairDisp = pairRf ? (pairRf.vishvasa_rel || pairRf.short || pairRf.path) : "";
+  const pairSplit = (primaryRf && pairRf) ? _splitCommonDirPrefix([primaryDisp, pairDisp]) : null;
+  const hasTree = Boolean(pairSplit && pairSplit.prefix);
+
+  const renderLeafLink = (role, dispText, fullPath, ideaCall, vsCall, rfObj) => `<div class="card-tree-leaf">
+    <span class="card-tree-role">${esc(role)}:</span>
+    <a href="#" class="file-link" title="Open ${esc(fullPath)} in IntelliJ IDEA" onclick="event.stopPropagation(); event.preventDefault(); ${ideaCall};">${esc(dispText)}</a>
+    <a href="#" class="vscode-link" title="Open ${esc(fullPath)} in VS Code" onclick="event.stopPropagation(); event.preventDefault(); ${vsCall};">[V]</a>
+    ${_rfStatusPillHtml(rfObj)}
+  </div>`;
+
+  const titleHtml = hasTree
+    ? `<span class="card-title">#${pageOffset + idx + 1}<span class="collapse-file-hint"> · ${esc(pairSplit.suffixes[0] || it.rel_path)}</span></span>`
+    : `<span class="card-title">#${pageOffset + idx + 1} · <a href="#" class="file-link" title="Open ${esc(primaryTarget)} in IntelliJ IDEA" onclick="event.stopPropagation(); event.preventDefault(); openItemFileInIdea(${idx});">${esc(it.rel_path)}</a> <a href="#" class="vscode-link" title="Open ${esc(primaryTarget)} in VS Code" onclick="event.stopPropagation(); event.preventDefault(); openItemFileInVscode(${idx});">[V]</a>${primaryRf ? " " + _rfStatusPillHtml(primaryRf) : ""}</span>`;
+
+  const treeHtml = hasTree
+    ? `<details class="file-tree-dir card-file-tree" open onclick="event.stopPropagation();">
+        <summary title="${esc(pairSplit.prefix)}"><span class="file-tree-caret">▸</span><span class="file-tree-label">${esc(pairSplit.prefix)}/</span></summary>
+        <div class="file-tree-children">
+          ${renderLeafLink(primaryRf.role || "विश्वास-प्रस्तुतिः", pairSplit.suffixes[0], primaryTarget, `openItemFileInIdea(${idx})`, `openItemFileInVscode(${idx})`, primaryRf)}
+          ${renderLeafLink(pairRf.role || "सर्वाष् टीकाः / पद-पाठः", pairSplit.suffixes[1], pairRf.path, `openRelevantFileInIdea(${idx}, ${pairIdx})`, `openRelevantFileInVscode(${idx}, ${pairIdx})`, pairRf)}
+        </div>
+      </details>`
+    : "";
+
+  const extraBadges = relFiles.map((rf, rfi) => {
+    if (rfi === primaryIdx || (hasTree && rfi === pairIdx) || (rf.path && primaryTarget && rf.path === primaryTarget)) return "";
+    const gs = String(rf.git_status || "clean").trim() || "clean";
+    return `<span class="stat-pill ${gs === "clean" ? "pill-clean" : "pill-dirty"}" style="padding:2px 7px;" title="${esc(rf.path)}"><strong>${esc(rf.role || "")}:</strong> <a href="#" class="file-link" title="Open ${esc(rf.path)} in IntelliJ IDEA" onclick="event.stopPropagation(); event.preventDefault(); openRelevantFileInIdea(${idx}, ${rfi});">${esc(rf.vishvasa_rel || rf.short)}</a> <a href="#" class="vscode-link" title="Open ${esc(rf.path)} in VS Code" onclick="event.stopPropagation(); event.preventDefault(); openRelevantFileInVscode(${idx}, ${rfi});">[V]</a> (${esc(gs)})</span>`;
+  }).filter(Boolean).join(" ");
+
+  return { titleHtml, treeHtml, extraBadges };
+}
+
 function renderOneCardHtml(it, idx, pageOffset) {
   const savedDec = it.decision || "pending";
   const draftDec = draftDecisions[it.item_id] ?? savedDec;
@@ -3094,19 +3188,7 @@ function renderOneCardHtml(it, idx, pageOffset) {
   const focCls = idx === focusedIdx ? "focused" : "";
   const isCollapsed = !!collapsedCards[it.item_id];
   const colCls = isCollapsed ? "collapsed" : "";
-  const primaryFile = it.vp_file || it.display_file || "";
-  const primaryRf = (it.relevant_files || []).find(rf =>
-    (primaryFile && rf.path === primaryFile) ||
-    (rf.role === "विश्वास-प्रस्तुतिः" && (rf.vishvasa_rel || rf.short) === it.rel_path)
-  );
-  const primaryTarget = primaryFile || primaryRf?.path || "";
-  const primaryStatusPill = primaryRf
-    ? ` <span class="stat-pill ${primaryRf.git_status === 'clean' ? 'pill-clean' : 'pill-dirty'}" style="padding:1px 6px; font-weight:500;" title="${esc(primaryRf.path)}">${esc(primaryRf.git_status.trim() || 'clean')}</span>`
-    : "";
-  const fileBadges = (it.relevant_files || []).map((rf, rfi) => {
-    if (rf === primaryRf || (rf.path && primaryTarget && rf.path === primaryTarget)) return "";
-    return `<span class="stat-pill ${rf.git_status === 'clean' ? 'pill-clean' : 'pill-dirty'}" style="padding:2px 7px;" title="${esc(rf.path)}"><strong>${esc(rf.role || '')}:</strong> <a href="#" class="file-link" title="Open ${esc(rf.path)} in IntelliJ IDEA" onclick="event.stopPropagation(); event.preventDefault(); openRelevantFileInIdea(${idx}, ${rfi});">${esc(rf.vishvasa_rel || rf.short)}</a> <a href="#" class="vscode-link" title="Open ${esc(rf.path)} in VS Code" onclick="event.stopPropagation(); event.preventDefault(); openRelevantFileInVscode(${idx}, ${rfi});">[V]</a> (${esc(rf.git_status.trim() || 'clean')})</span>`;
-  }).filter(Boolean).join(" ");
+  const { titleHtml, treeHtml, extraBadges } = _renderCardHeadFilesHtml(it, idx, pageOffset);
 
   const gdTargets = _gdTargetsForItem(it);
   const gdInline = gdTargets.length
@@ -3148,11 +3230,12 @@ function renderOneCardHtml(it, idx, pageOffset) {
   return `<div class="card dec-${savedDec} ${focCls} ${colCls}" id="card_${idx}" onclick="handleCardClick(${idx})" onfocusin="setFocused(${idx})">
     <div class="card-head">
       <div style="min-width:0; flex:1;">
-        <span class="active-badge">Active</span><span class="card-title">#${pageOffset + idx + 1} · <a href="#" class="file-link" title="Open ${esc(primaryTarget)} in IntelliJ IDEA" onclick="event.stopPropagation(); event.preventDefault(); openItemFileInIdea(${idx});">${esc(it.rel_path)}</a> <a href="#" class="vscode-link" title="Open ${esc(primaryTarget)} in VS Code" onclick="event.stopPropagation(); event.preventDefault(); openItemFileInVscode(${idx});">[V]</a>${primaryStatusPill}</span>
+        <span class="active-badge">Active</span>${titleHtml}
         <span class="card-section">${esc(it.section_heading)}</span>
         <span class="collapse-summary">${colDecPill}${colFbPill}${colTokPreview}</span>
+        ${treeHtml}
         <div class="path-row">
-          ${fileBadges}
+          ${extraBadges}
           <span class="stat-pill" style="padding:1px 6px;">${esc(it.kind)}</span>
         </div>
       </div>
