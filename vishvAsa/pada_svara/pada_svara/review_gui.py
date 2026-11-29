@@ -103,11 +103,7 @@ class _FileAcceptRequest(BaseModel):
 
 
 class _AcceptAllRequest(BaseModel):
-  file_filter: str = ""
-  git_filter: str = "all"
-  status_filter: str = "pending"
-  kind_filter: str = "all"
-  search: str = ""
+  item_id: str
   sync_prefills: bool = True
 
 
@@ -574,6 +570,23 @@ def create_app(
     review.save_review_state(store.scan_data["dir_path"], store.state, cache_dir=store.cache_dir)
     return touched, previous_states
 
+  def _vp_block_key(it: review.ReviewItem) -> tuple[str, int]:
+    """Identify the ``विश्वास-प्रस्तुतिः`` block containing ``it``."""
+    fp = os.path.normpath(it.vp_file or it.display_file)
+    c_idx = 0 if (it.vp_file and "/vishvAsa-prastutiH/" in it.vp_file) else it.cluster_idx
+    return (fp, c_idx)
+
+  def _vp_block_pending_counts() -> dict[tuple[str, int], int]:
+    if store.scan_data is None:
+      return {}
+    decisions = store.state["decisions"]
+    counts: dict[tuple[str, int], int] = {}
+    for it in store.scan_data["items"]:
+      if decisions.get(it.item_id, "pending") == "pending" and not it.existing_feedback:
+        bk = _vp_block_key(it)
+        counts[bk] = counts.get(bk, 0) + 1
+    return counts
+
   @app.get("/api/items")
   def api_items(
     page: int = Query(1, ge=1),
@@ -588,7 +601,7 @@ def create_app(
     with store.lock:
       summary = store.summary_payload()
       if store.scan_data is None:
-        return {"summary": summary, "filtered_total": 0, "accept_candidates": 0, "page": 1, "total_pages": 1, "items": []}
+        return {"summary": summary, "filtered_total": 0, "page": 1, "total_pages": 1, "items": []}
 
       decisions = store.state["decisions"]
       fstat = store.scan_data["file_statuses"]
@@ -599,7 +612,7 @@ def create_app(
         kind_filter=kind_filter,
         search=search,
       )
-      accept_candidates = sum(1 for it in matched if decisions.get(it.item_id, "pending") != "accept")
+      block_counts = _vp_block_pending_counts()
 
       total = len(matched)
       total_pages = max(1, (total + page_size - 1) // page_size)
@@ -608,18 +621,20 @@ def create_app(
       e_idx = min(total, s_idx + page_size)
       hugo_base = store.scan_data.get("hugo_base_dir")
       page_items = [
-        it.to_dict(
-          n_context=n_context,
-          decision=decisions.get(it.item_id, "pending"),
-          file_statuses=fstat,
-          hugo_base_dir=hugo_base,
-        )
+        {
+          **it.to_dict(
+            n_context=n_context,
+            decision=decisions.get(it.item_id, "pending"),
+            file_statuses=fstat,
+            hugo_base_dir=hugo_base,
+          ),
+          "vp_block_pending_count": block_counts.get(_vp_block_key(it), 0),
+        }
         for it in matched[s_idx:e_idx]
       ]
       return {
         "summary": summary,
         "filtered_total": total,
-        "accept_candidates": accept_candidates,
         "page": clamped_page,
         "page_size": page_size,
         "total_pages": total_pages,
@@ -653,11 +668,14 @@ def create_app(
         store.state["file_overrides"].pop(rf, None)
       store.refresh_git_statuses()
       review.save_review_state(store.scan_data["dir_path"], store.state, cache_dir=store.cache_dir)
-      it_dict = it.to_dict(
-        decision=req.decision,
-        file_statuses=store.scan_data["file_statuses"],
-        hugo_base_dir=store.scan_data["hugo_base_dir"],
-      )
+      it_dict = {
+        **it.to_dict(
+          decision=req.decision,
+          file_statuses=store.scan_data["file_statuses"],
+          hugo_base_dir=store.scan_data["hugo_base_dir"],
+        ),
+        "vp_block_pending_count": _vp_block_pending_counts().get(_vp_block_key(it), 0),
+      }
       return {
         **res,
         "item": it_dict,
@@ -714,22 +732,22 @@ def create_app(
   @app.post("/api/accept_all")
   def api_accept_all(req: _AcceptAllRequest) -> dict[str, Any]:
     with store.lock:
-      if store.scan_data is None:
-        raise HTTPException(status_code=400, detail="No directory loaded")
+      if store.scan_data is None or req.item_id not in store.item_by_id:
+        raise HTTPException(status_code=404, detail="Review item not found")
+      anchor = store.item_by_id[req.item_id]
+      target_key = _vp_block_key(anchor)
       decisions = store.state["decisions"]
-      matched = _filter_items(
-        file_filter=req.file_filter,
-        git_filter=req.git_filter,
-        status_filter=req.status_filter,
-        kind_filter=req.kind_filter,
-        search=req.search,
-      )
       targets = [
         (it, "accept")
-        for it in matched
-        if decisions.get(it.item_id, "pending") != "accept"
+        for it in store.scan_data["items"]
+        if _vp_block_key(it) == target_key
+        and decisions.get(it.item_id, "pending") == "pending"
+        and not it.existing_feedback
       ]
-      touched, previous_states = _apply_decisions_batch(targets, sync_prefills=req.sync_prefills)
+      try:
+        touched, previous_states = _apply_decisions_batch(targets, sync_prefills=req.sync_prefills)
+      except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
       return {"touched": touched, "previous_states": previous_states, "summary": store.summary_payload()}
 
   @app.post("/api/restore_decisions")
@@ -1784,6 +1802,8 @@ _RENDERED_HTML = r"""<!DOCTYPE html>
     margin-bottom: 4px;
     display: flex;
     justify-content: space-between;
+    align-items: center;
+    gap: 8px;
   }
   .sug-focus {
     background: #fff0b3;
@@ -2114,7 +2134,7 @@ _RENDERED_HTML = r"""<!DOCTYPE html>
     <strong style="font-size:15px;">Vedic Accent Fix Reviewer (pada_svara)</strong>
     <button id="closeHelpBtn" class="small" type="button" onclick="closeHelpPane()">✕ Close</button>
   </div>
-  <div id="shortcutFooter" style="color:var(--muted); font-size:12px;"><strong>Shortcuts:</strong> <strong>Hold Alt/Ctrl</strong> Highlight button shortcut letters • <strong>Alt+U</strong> Pending • <strong>Alt+A</strong> Accepted • <strong>Alt+R</strong> Rejected • <strong>Alt+W</strong> With !! • <strong>Alt+L</strong>/<strong>0</strong> All • <strong>Alt+1</strong> Accept • <strong>Alt+2</strong> Reject • <strong>Alt+3</strong> Feedback • <strong>Enter</strong> Submit • <strong>Ctrl+Enter</strong> Accept+Submit • <strong>Ctrl+1</strong> Accept all matching • <strong>Ctrl+R</strong> Rescan • <strong>Ctrl+Z</strong> Undo • <strong>Ctrl+A</strong> Select all commit files • <strong>j</strong>/<strong>k</strong>/<strong>↑</strong>/<strong>↓</strong> navigate • <strong>←</strong>/<strong>→</strong> Collapse/Expand • <strong>Shift+PgUp</strong>/<strong>PgDn</strong> Prev/Next file group • <strong>Ctrl+PgUp</strong>/<strong>PgDn</strong> Prev/Next file • <strong>?</strong> About/Shortcuts • <strong>Esc</strong> Close help</div>
+  <div id="shortcutFooter" style="color:var(--muted); font-size:12px;"><strong>Shortcuts:</strong> <strong>Hold Alt/Ctrl</strong> Highlight button shortcut letters • <strong>Alt+U</strong> Pending • <strong>Alt+A</strong> Accepted • <strong>Alt+R</strong> Rejected • <strong>Alt+W</strong> With !! • <strong>Alt+L</strong>/<strong>0</strong> All • <strong>Alt+1</strong> Accept • <strong>Alt+2</strong> Reject • <strong>Alt+3</strong> Feedback • <strong>Enter</strong> Submit • <strong>Ctrl+Enter</strong> Accept+Submit • <strong>Ctrl+1</strong> Accept all in block • <strong>Ctrl+R</strong> Rescan • <strong>Ctrl+Z</strong> Undo • <strong>Ctrl+A</strong> Select all commit files • <strong>j</strong>/<strong>k</strong>/<strong>↑</strong>/<strong>↓</strong> navigate • <strong>←</strong>/<strong>→</strong> Collapse/Expand • <strong>Shift+PgUp</strong>/<strong>PgDn</strong> Prev/Next file group • <strong>Ctrl+PgUp</strong>/<strong>PgDn</strong> Prev/Next file • <strong>?</strong> About/Shortcuts • <strong>Esc</strong> Close help</div>
   <div id="aboutFooter" style="color:var(--muted); font-size:12px; border-top:1px solid var(--border); padding-top:8px;">
     <div><strong>pada_svara</strong> (<a href="https://github.com/sanskrit-coders/diff_san/tree/master/vishvAsa/pada_svara" target="_blank" rel="noopener noreferrer">github.com/sanskrit-coders/diff_san</a>) — FastAPI review GUI and scanner for Vedic <code>पद-पाठः</code> and <code>विश्वास-प्रस्तुतिः</code> accent fix suggestions with scoped <code>git commit --only</code> support.</div>
   </div>
@@ -2133,7 +2153,6 @@ _RENDERED_HTML = r"""<!DOCTYPE html>
     <div class="pager">
       <div id="pageInfo" style="color:var(--muted); font-size:12px;">Enter a directory above and click Scan.</div>
       <div class="row">
-        <button id="acceptAllBtn" class="small green" type="button" title="Accept all matching suggestions (Ctrl+1)" onclick="acceptAllMatching()" disabled>✓ Accept All <span class="kbd-hint" style="background:rgba(255,255,255,0.2); color:#fff; border-color:rgba(255,255,255,0.35);">Ctrl+1</span></button>
         <button class="small" onclick="changePage(-1)">← Prev</button>
         <span id="pageLabel" style="font-size:12px;">1 / 1</span>
         <button class="small" onclick="changePage(1)">Next →</button>
@@ -3059,9 +3078,19 @@ function formatPadapathaLineHtml(line) {
   return linkPaniniSutras(html);
 }
 
+function _vpBlockKey(it) {
+  const vp = it?.vp_file || "";
+  const fp = vp || it?.display_file || "";
+  const cid = (vp && vp.includes("/vishvAsa-prastutiH/")) ? 0 : (it?.cluster_idx ?? 0);
+  return `${fp}::${cid}`;
+}
+
 function renderOneCardHtml(it, idx, pageOffset) {
   const savedDec = it.decision || "pending";
   const draftDec = draftDecisions[it.item_id] ?? savedDec;
+  const vpBlockPending = it.vp_block_pending_count !== undefined
+    ? Number(it.vp_block_pending_count)
+    : currentItems.filter(other => _vpBlockKey(other) === _vpBlockKey(it) && (other.decision || "pending") === "pending" && !other.existing_feedback).length;
   const focCls = idx === focusedIdx ? "focused" : "";
   const isCollapsed = !!collapsedCards[it.item_id];
   const colCls = isCollapsed ? "collapsed" : "";
@@ -3134,7 +3163,10 @@ function renderOneCardHtml(it, idx, pageOffset) {
     </div>
 
     <div>
-      <div class="vp-label"><span>${esc(it.vp_summary || "विश्वास-प्रस्तुतिः")}</span></div>
+      <div class="vp-label">
+        <span>${esc(it.vp_summary || "विश्वास-प्रस्तुतिः")}</span>
+        <button id="vpAcceptAllBtn_${idx}" class="small green vp-accept-all-btn" type="button" style="text-transform:none;" title="Accept all pending suggestions in this विश्वास-प्रस्तुतिः block (Ctrl+1 when focused)" onclick="event.stopPropagation(); acceptAllInVpBlock(${idx});" ${vpBlockPending > 0 ? "" : "disabled"}>✓ Accept All${vpBlockPending > 0 ? ` (${vpBlockPending})` : ""} <span class="kbd-hint" style="background:rgba(255,255,255,0.2); color:#fff; border-color:rgba(255,255,255,0.35);">Ctrl+1</span></button>
+      </div>
       <div class="vp-box">${renderFullVP(it.vp_raw_body, it.vp_highlight_ranges, savedDec)}</div>
     </div>
 
@@ -3182,14 +3214,6 @@ function renderCards(data) {
     `Showing ${data.filtered_total ? ((currentPage - 1) * data.page_size + 1) : 0}–${Math.min(data.filtered_total, currentPage * data.page_size)} of ${data.filtered_total} matching suggestions`;
   document.getElementById("pageLabel").textContent = `${currentPage} / ${totalPages}`;
   document.getElementById("pageLabelBottom").textContent = `${currentPage} / ${totalPages}`;
-  const acceptAllBtn = typeof document !== "undefined" ? document.getElementById("acceptAllBtn") : null;
-  if (acceptAllBtn) {
-    const candCount = data.accept_candidates !== undefined
-      ? Number(data.accept_candidates)
-      : currentItems.filter(it => (it.decision || "pending") !== "accept").length;
-    acceptAllBtn.disabled = candCount <= 0;
-    acceptAllBtn.innerHTML = `✓ Accept All${candCount > 0 ? ` (${candCount})` : ""} <span class="kbd-hint" style="background:rgba(255,255,255,0.2); color:#fff; border-color:rgba(255,255,255,0.35);">Ctrl+1</span>`;
-  }
 
   const container = document.getElementById("cardsContainer");
   if (!currentItems.length) {
@@ -3354,7 +3378,8 @@ async function submitCard(idx, collapseOnDone = true, recordUndo = true) {
 }
 
 async function refreshSamePageSiblings(submittedIdx, updatedItem) {
-  const hasSibling = currentItems.some((other, j) => j !== submittedIdx && other.vp_file && other.vp_file === updatedItem.vp_file);
+  const updKey = _vpBlockKey(updatedItem);
+  const hasSibling = currentItems.some((other, j) => j !== submittedIdx && _vpBlockKey(other) === updKey);
   if (!hasSibling) return;
   const nCtx = document.getElementById("nInput").value || 3;
   const params = new URLSearchParams({
@@ -3387,18 +3412,17 @@ async function resetCard(idx) {
   await submitCard(idx, false);
 }
 
-async function acceptAllMatching() {
+async function acceptAllInVpBlock(idx) {
+  if (idx < 0 || idx >= currentItems.length) return;
+  const targetItem = currentItems[idx];
+  const blockKey = _vpBlockKey(targetItem);
   await _withRecordingStatus(async () => {
     const syncPrefills = document.getElementById("syncPrefillsChk").checked;
     const resp = await fetch("/api/accept_all", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        file_filter: selectedFile,
-        git_filter: document.getElementById("gitFilter").value,
-        status_filter: document.getElementById("statusFilter").value,
-        kind_filter: document.getElementById("kindFilter").value,
-        search: document.getElementById("searchInput").value,
+        item_id: targetItem.item_id,
         sync_prefills: syncPrefills,
       }),
     });
@@ -3410,12 +3434,20 @@ async function acceptAllMatching() {
         type: "batch_decisions",
         prevStates: changed,
         syncPrefills,
-        label: `Accept all (${changed.length})`,
+        label: `Accept block (${changed.length})`,
       });
       updateUndoButton();
     }
-    await loadItems(1);
-    flashStatus(changed.length ? `Accepted ${changed.length} suggestion(s)` : "No matching unaccepted suggestions");
+    await loadItems(currentPage);
+    if (currentItems.length) {
+      const nextBlockIdx = currentItems.findIndex((other, j) => j >= idx && _vpBlockKey(other) !== blockKey);
+      const targetFocus = nextBlockIdx >= 0 ? nextBlockIdx : Math.min(idx, currentItems.length - 1);
+      setFocused(targetFocus);
+      if (typeof document !== "undefined" && typeof document.getElementById === "function") {
+        document.getElementById(`card_${targetFocus}`)?.scrollIntoView?.({ block: "nearest" });
+      }
+    }
+    flashStatus(changed.length ? `Accepted ${changed.length} suggestion(s) in block` : "No pending suggestions in block");
   });
 }
 
@@ -3845,13 +3877,15 @@ document.addEventListener("keydown", (ev) => {
     }
   }
 
-  // Ctrl+1 accepts all matching suggestions across current filters (outside text fields)
+  // Ctrl+1 accepts all pending suggestions in the focused विश्वास-प्रस्तुतिः block (outside text fields)
   if ((ev.key === "1" || ev.code === "Digit1") && ev.ctrlKey && !ev.altKey && !ev.metaKey && !ev.shiftKey) {
     if (!_isTextEditingTarget(target)) {
       ev.preventDefault();
-      const acceptBtn = typeof document !== "undefined" ? document.getElementById("acceptAllBtn") : null;
+      if (!currentItems.length) return;
+      const idx = (focusedIdx >= 0 && focusedIdx < currentItems.length) ? focusedIdx : 0;
+      const acceptBtn = typeof document !== "undefined" ? document.getElementById(`vpAcceptAllBtn_${idx}`) : null;
       if (!acceptBtn || !acceptBtn.disabled) {
-        acceptAllMatching();
+        acceptAllInVpBlock(idx);
       }
       return;
     }
