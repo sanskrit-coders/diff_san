@@ -986,7 +986,7 @@ def test_review_gui_embedded_js_syntax(tmp_path: Path):
     "  await commitMarked(true);\n"
     "  const pushCall = fetchedCalls.slice(beforePush).find(c => c.url === '/api/commit');\n"
     "  if (!pushCall || !pushCall.body.includes('\"push\":true')) throw new Error('commitMarked(true) did not pass push=true: ' + JSON.stringify(pushCall));\n"
-    "  // Ctrl+1 Accept All acts on focused विश्वास-प्रस्तुतिः block, ignores text inputs, and Ctrl+Z restores batch\n"
+    "  // Alt+Shift+1 Accept All acts on focused विश्वास-प्रस्तुतिः block next to Reject button, ignores search/dir text inputs, and Ctrl+Z restores batch\n"
     "  currentItems = [\n"
     "    Object.assign({}, data.items[0], { item_id: 'abc123', decision: 'pending', vp_block_pending_count: 2 }),\n"
     "    Object.assign({}, data.items[0], { item_id: 'otherBlk', decision: 'reject', cluster_idx: 1, vp_block_pending_count: 0 }),\n"
@@ -996,10 +996,13 @@ def test_review_gui_embedded_js_syntax(tmp_path: Path):
     "  const cardHtml = elems['cardsContainer'].innerHTML;\n"
     "  if (!cardHtml.includes('id=\"vpAcceptAllBtn_0\"') || !cardHtml.includes('✓ Accept All (2)')) throw new Error('Missing per-block Accept All (2) on card 0: ' + cardHtml);\n"
     "  if (!cardHtml.includes('id=\"vpAcceptAllBtn_1\"') || !cardHtml.split('id=\"vpAcceptAllBtn_1\"')[1].split('</button>')[0].includes('disabled')) throw new Error('Block 1 button should be disabled');\n"
+    "  const decRow0 = cardHtml.split('id=\"radioGroup_0\"')[1].split('id=\"fbStatus_')[0];\n"
+    "  if (!decRow0.includes('Reject') || !decRow0.includes('id=\"vpAcceptAllBtn_0\"') || decRow0.indexOf('Reject') > decRow0.indexOf('vpAcceptAllBtn_0')) throw new Error('Accept All button must sit next to Reject in .decision-row: ' + decRow0);\n"
+    "  if (cardHtml.split('class=\"vp-label\"')[1].split('</div>')[0].includes('vpAcceptAllBtn_')) throw new Error('Accept All button should no longer be in .vp-label');\n"
     "  elems['vpAcceptAllBtn_0'] = Object.assign(makeEl('vpAcceptAllBtn_0'), { disabled: false });\n"
-    "  const beforeTextCtrl1 = fetchedCalls.length;\n"
-    "  listeners['keydown']({ key: '1', code: 'Digit1', ctrlKey: true, altKey: false, metaKey: false, shiftKey: false, target: { tagName: 'INPUT', type: 'text', id: 'searchInput' }, preventDefault(){}, stopPropagation(){} });\n"
-    "  if (fetchedCalls.slice(beforeTextCtrl1).some(c => c.url === '/api/accept_all')) throw new Error('Ctrl+1 inside text input must not trigger acceptAllInVpBlock');\n"
+    "  const beforeTextAltShift1 = fetchedCalls.length;\n"
+    "  listeners['keydown']({ key: '!', code: 'Digit1', altKey: true, shiftKey: true, ctrlKey: false, metaKey: false, target: { tagName: 'INPUT', type: 'text', id: 'searchInput' }, preventDefault(){}, stopPropagation(){} });\n"
+    "  if (fetchedCalls.slice(beforeTextAltShift1).some(c => c.url === '/api/accept_all')) throw new Error('Alt+Shift+1 inside searchInput must not trigger acceptAllInVpBlock');\n"
     "  const prevFetchForAcceptAll = global.fetch;\n"
     "  global.fetch = async (url, opts) => {\n"
     "    fetchedCalls.push({ url, body: opts?.body || '' });\n"
@@ -1007,17 +1010,19 @@ def test_review_gui_embedded_js_syntax(tmp_path: Path):
     "    if (url === '/api/restore_decisions') return { ok: true, json: async () => ({ touched: 2, summary: latestSummary }) };\n"
     "    return { ok: true, json: async () => ({ total_items: 1, counts: { pending: 0, accept: 2, reject: 1, with_feedback: 0 }, files: [], marked_files: [], items: [], filtered_total: 0, page: 1, total_pages: 1, page_size: 25, summary: { total_items: 2, counts: { pending: 0, accept: 2, reject: 1, with_feedback: 0 }, files: [], marked_files: [] } }) };\n"
     "  };\n"
-    "  const beforeCtrl1 = fetchedCalls.length;\n"
-    "  listeners['keydown']({ key: '1', code: 'Digit1', ctrlKey: true, altKey: false, metaKey: false, shiftKey: false, target: { tagName: 'BODY' }, preventDefault(){}, stopPropagation(){} });\n"
+    "  const beforeAltShift1 = fetchedCalls.length;\n"
+    "  draftDecisions['abc123'] = 'pending';\n"
+    "  listeners['keydown']({ key: '!', code: 'Digit1', altKey: true, shiftKey: true, ctrlKey: false, metaKey: false, target: { tagName: 'BODY' }, preventDefault(){}, stopPropagation(){} });\n"
     "  await new Promise(r => setTimeout(r, 20));\n"
-    "  const accAllCall = fetchedCalls.slice(beforeCtrl1).find(c => c.url === '/api/accept_all');\n"
-    "  if (!accAllCall || !accAllCall.body.includes('\"item_id\":\"abc123\"')) throw new Error('Ctrl+1 did not call /api/accept_all for focused block item: ' + JSON.stringify(accAllCall));\n"
+    "  const accAllCall = fetchedCalls.slice(beforeAltShift1).find(c => c.url === '/api/accept_all');\n"
+    "  if (!accAllCall || !accAllCall.body.includes('\"item_id\":\"abc123\"')) throw new Error('Alt+Shift+1 did not call /api/accept_all for focused block item: ' + JSON.stringify(accAllCall));\n"
+    "  if (draftDecisions['abc123'] === 'accept') throw new Error('Alt+Shift+1 must not toggle single-card Alt+1 radio');\n"
     "  const beforeBatchUndo = fetchedCalls.length;\n"
     "  listeners['keydown']({ key: 'z', code: 'KeyZ', ctrlKey: true, altKey: false, metaKey: false, shiftKey: false, target: { tagName: 'BODY' }, preventDefault(){}, stopPropagation(){} });\n"
     "  await new Promise(r => setTimeout(r, 20));\n"
     "  const restoreCall = fetchedCalls.slice(beforeBatchUndo).find(c => c.url === '/api/restore_decisions');\n"
     "  global.fetch = prevFetchForAcceptAll;\n"
-    "  if (!restoreCall || !restoreCall.body.includes('abc123') || !restoreCall.body.includes('abc456')) throw new Error('Ctrl+Z after Ctrl+1 did not restore block batch: ' + JSON.stringify(restoreCall));\n"
+    "  if (!restoreCall || !restoreCall.body.includes('abc123') || !restoreCall.body.includes('abc456')) throw new Error('Ctrl+Z after Alt+Shift+1 did not restore block batch: ' + JSON.stringify(restoreCall));\n"
     "})().catch(err => { console.error(err); process.exit(1); });\n"
     )
     assert ".sutra-link {" in review_gui._RENDERED_HTML
@@ -1047,8 +1052,8 @@ def test_review_gui_embedded_js_syntax(tmp_path: Path):
     assert "font-size: var(--dev-font-size);" in review_gui._RENDERED_HTML.split(".collapse-correction {")[1].split("}")[0]
     assert "background: var(--accent-soft);" in review_gui._RENDERED_HTML
     shortcut_line = review_gui._RENDERED_HTML.split('id="shortcutFooter"')[1].split('</div>')[0]
-    assert "<strong>Alt+U</strong>" in shortcut_line and "<strong>Ctrl+R</strong>" in shortcut_line and "<strong>Ctrl+A</strong>" in shortcut_line and "<strong>Ctrl+1</strong> Accept all in block" in shortcut_line
-    assert 'id="vpAcceptAllBtn_' in review_gui._RENDERED_HTML and 'acceptAllInVpBlock(' in review_gui._RENDERED_HTML and 'id="acceptAllBtn"' not in review_gui._RENDERED_HTML
+    assert "<strong>Alt+U</strong>" in shortcut_line and "<strong>Ctrl+R</strong>" in shortcut_line and "<strong>Ctrl+A</strong>" in shortcut_line and "<strong>Alt+Shift+1</strong> Accept all in block" in shortcut_line
+    assert 'id="vpAcceptAllBtn_' in review_gui._RENDERED_HTML and 'acceptAllInVpBlock(' in review_gui._RENDERED_HTML and 'id="acceptAllBtn"' not in review_gui._RENDERED_HTML and 'Ctrl+1' not in review_gui._RENDERED_HTML
     assert 'Select <u class="sc-key sc-ctrl">A</u>ll' in review_gui._RENDERED_HTML
     assert "#shortcutFooter strong" in review_gui._RENDERED_HTML
     assert "main::-webkit-scrollbar" in review_gui._RENDERED_HTML and ".pane-scroll::-webkit-scrollbar" in review_gui._RENDERED_HTML and "aside.commit-pane::-webkit-scrollbar" in review_gui._RENDERED_HTML and "scrollbar-gutter: stable" in review_gui._RENDERED_HTML

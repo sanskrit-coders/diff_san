@@ -2134,7 +2134,7 @@ _RENDERED_HTML = r"""<!DOCTYPE html>
     <strong style="font-size:15px;">Vedic Accent Fix Reviewer (pada_svara)</strong>
     <button id="closeHelpBtn" class="small" type="button" onclick="closeHelpPane()">✕ Close</button>
   </div>
-  <div id="shortcutFooter" style="color:var(--muted); font-size:12px;"><strong>Shortcuts:</strong> <strong>Hold Alt/Ctrl</strong> Highlight button shortcut letters • <strong>Alt+U</strong> Pending • <strong>Alt+A</strong> Accepted • <strong>Alt+R</strong> Rejected • <strong>Alt+W</strong> With !! • <strong>Alt+L</strong>/<strong>0</strong> All • <strong>Alt+1</strong> Accept • <strong>Alt+2</strong> Reject • <strong>Alt+3</strong> Feedback • <strong>Enter</strong> Submit • <strong>Ctrl+Enter</strong> Accept+Submit • <strong>Ctrl+1</strong> Accept all in block • <strong>Ctrl+R</strong> Rescan • <strong>Ctrl+Z</strong> Undo • <strong>Ctrl+A</strong> Select all commit files • <strong>j</strong>/<strong>k</strong>/<strong>↑</strong>/<strong>↓</strong> navigate • <strong>←</strong>/<strong>→</strong> Collapse/Expand • <strong>Shift+PgUp</strong>/<strong>PgDn</strong> Prev/Next file group • <strong>Ctrl+PgUp</strong>/<strong>PgDn</strong> Prev/Next file • <strong>?</strong> About/Shortcuts • <strong>Esc</strong> Close help</div>
+  <div id="shortcutFooter" style="color:var(--muted); font-size:12px;"><strong>Shortcuts:</strong> <strong>Hold Alt/Ctrl</strong> Highlight button shortcut letters • <strong>Alt+U</strong> Pending • <strong>Alt+A</strong> Accepted • <strong>Alt+R</strong> Rejected • <strong>Alt+W</strong> With !! • <strong>Alt+L</strong>/<strong>0</strong> All • <strong>Alt+1</strong> Accept • <strong>Alt+2</strong> Reject • <strong>Alt+Shift+1</strong> Accept all in block • <strong>Alt+3</strong> Feedback • <strong>Enter</strong> Submit • <strong>Ctrl+Enter</strong> Accept+Submit • <strong>Ctrl+R</strong> Rescan • <strong>Ctrl+Z</strong> Undo • <strong>Ctrl+A</strong> Select all commit files • <strong>j</strong>/<strong>k</strong>/<strong>↑</strong>/<strong>↓</strong> navigate • <strong>←</strong>/<strong>→</strong> Collapse/Expand • <strong>Shift+PgUp</strong>/<strong>PgDn</strong> Prev/Next file group • <strong>Ctrl+PgUp</strong>/<strong>PgDn</strong> Prev/Next file • <strong>?</strong> About/Shortcuts • <strong>Esc</strong> Close help</div>
   <div id="aboutFooter" style="color:var(--muted); font-size:12px; border-top:1px solid var(--border); padding-top:8px;">
     <div><strong>pada_svara</strong> (<a href="https://github.com/sanskrit-coders/diff_san/tree/master/vishvAsa/pada_svara" target="_blank" rel="noopener noreferrer">github.com/sanskrit-coders/diff_san</a>) — FastAPI review GUI and scanner for Vedic <code>पद-पाठः</code> and <code>विश्वास-प्रस्तुतिः</code> accent fix suggestions with scoped <code>git commit --only</code> support.</div>
   </div>
@@ -3163,10 +3163,7 @@ function renderOneCardHtml(it, idx, pageOffset) {
     </div>
 
     <div>
-      <div class="vp-label">
-        <span>${esc(it.vp_summary || "विश्वास-प्रस्तुतिः")}</span>
-        <button id="vpAcceptAllBtn_${idx}" class="small green vp-accept-all-btn" type="button" style="text-transform:none;" title="Accept all pending suggestions in this विश्वास-प्रस्तुतिः block (Ctrl+1 when focused)" onclick="event.stopPropagation(); acceptAllInVpBlock(${idx});" ${vpBlockPending > 0 ? "" : "disabled"}>✓ Accept All${vpBlockPending > 0 ? ` (${vpBlockPending})` : ""} <span class="kbd-hint" style="background:rgba(255,255,255,0.2); color:#fff; border-color:rgba(255,255,255,0.35);">Ctrl+1</span></button>
-      </div>
+      <div class="vp-label"><span>${esc(it.vp_summary || "विश्वास-प्रस्तुतिः")}</span></div>
       <div class="vp-box">${renderFullVP(it.vp_raw_body, it.vp_highlight_ranges, savedDec)}</div>
     </div>
 
@@ -3190,6 +3187,7 @@ function renderOneCardHtml(it, idx, pageOffset) {
             <input type="radio" name="dec_${esc(it.item_id)}" value="reject" ${draftDec === 'reject' ? 'checked' : ''} onchange="selectRadio(${idx}, 'reject')" /> Reject <span class="kbd-hint">Alt+2</span>
           </label>
         </div>
+        <button id="vpAcceptAllBtn_${idx}" class="small green vp-accept-all-btn" type="button" title="Accept all pending suggestions in this विश्वास-प्रस्तुतिः block (Alt+Shift+1)" onclick="event.stopPropagation(); acceptAllInVpBlock(${idx});" ${vpBlockPending > 0 ? "" : "disabled"}>✓ Accept All${vpBlockPending > 0 ? ` (${vpBlockPending})` : ""} <span class="kbd-hint" style="background:rgba(255,255,255,0.2); color:#fff; border-color:rgba(255,255,255,0.35);">Alt+Shift+1</span></button>
         <span class="fb-status" id="fbStatus_${esc(it.item_id)}">${unsaved}</span>
       </div>
 
@@ -3877,20 +3875,6 @@ document.addEventListener("keydown", (ev) => {
     }
   }
 
-  // Ctrl+1 accepts all pending suggestions in the focused विश्वास-प्रस्तुतिः block (outside text fields)
-  if ((ev.key === "1" || ev.code === "Digit1") && ev.ctrlKey && !ev.altKey && !ev.metaKey && !ev.shiftKey) {
-    if (!_isTextEditingTarget(target)) {
-      ev.preventDefault();
-      if (!currentItems.length) return;
-      const idx = (focusedIdx >= 0 && focusedIdx < currentItems.length) ? focusedIdx : 0;
-      const acceptBtn = typeof document !== "undefined" ? document.getElementById(`vpAcceptAllBtn_${idx}`) : null;
-      if (!acceptBtn || !acceptBtn.disabled) {
-        acceptAllInVpBlock(idx);
-      }
-      return;
-    }
-  }
-
   // Ctrl+R rescans directory even when list is empty
   if ((ev.key === "r" || ev.key === "R") && ev.ctrlKey && !ev.altKey && !ev.metaKey && !ev.shiftKey) {
     ev.preventDefault();
@@ -3909,7 +3893,7 @@ document.addEventListener("keydown", (ev) => {
   }
 
   // Alt+U Pending, Alt+A Accepted, Alt+R Rejected, Alt+W With !!, Alt+L/0 All (work even when list is empty)
-  if (ev.altKey && !ev.ctrlKey && !ev.metaKey) {
+  if (ev.altKey && !ev.ctrlKey && !ev.metaKey && !ev.shiftKey) {
     const ak = (ev.key || "").toLowerCase();
     const ac = ev.code || "";
     const statusShortcuts = {
@@ -3938,8 +3922,22 @@ document.addEventListener("keydown", (ev) => {
 
   if (!currentItems.length) return;
 
-  // Alt+1 Accept, Alt+2 Reject, Alt+3 Focus feedback (work even inside feedback textbox or radio)
+  // Alt+Shift+1 accepts all pending suggestions in the focused विश्वास-प्रस्तुतिः block; Alt+1 Accept, Alt+2 Reject, Alt+3 Focus feedback
   if (ev.altKey && !ev.ctrlKey && !ev.metaKey) {
+    if (ev.shiftKey) {
+      if (ev.key === "1" || ev.key === "!" || ev.code === "Digit1") {
+        if (!_isTextEditingTarget(target) || id.startsWith("fbInput_")) {
+          ev.preventDefault();
+          const idx = (focusedIdx >= 0 && focusedIdx < currentItems.length) ? focusedIdx : 0;
+          const acceptBtn = typeof document !== "undefined" ? document.getElementById(`vpAcceptAllBtn_${idx}`) : null;
+          if (!acceptBtn || !acceptBtn.disabled) {
+            acceptAllInVpBlock(idx);
+          }
+          return;
+        }
+      }
+      return;
+    }
     if (ev.key === "1" || ev.code === "Digit1") {
       ev.preventDefault();
       if (focusedIdx >= 0) selectRadio(focusedIdx, "accept", true);
