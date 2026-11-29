@@ -14,17 +14,15 @@ import subprocess
 import tempfile
 from typing import Any, Iterable, Sequence
 
+from doc_curation.md.content_processor import section_helper
 from doc_curation.md.content_processor.details import common as details_common
 from doc_curation.md.content_processor.include import seeker as include_seeker
 from doc_curation.md.content_processor.include import transformer as include_transformer
 from doc_curation.sanskrit.accent import reconciler
 
 _DEV_SUG_RE = re.compile(r"\[\[([^|\]]*[\u0900-\u097f\u1cd0-\u1cff][^|\]]*)\|([^\]]+)\]\]")
-_DIV_TOKEN_RE = re.compile(r"<div\b[^>]*>|</div>", re.I)
-_JS_URL_RE = re.compile(r"""\burl=(["'])(?P<url>[^"']+)\1""", re.I)
 _FRONTMATTER_TOML_RE = re.compile(r"\A(\+\+\+.*?\n\+\+\+[ \t]*\n?)", re.S)
 _FRONTMATTER_YAML_RE = re.compile(r"\A(---.*?\n---[ \t]*\n?)", re.S)
-_HEADING_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*$", re.M)
 _INLINE_FEEDBACK_AT_RE = re.compile(r"\+\+\+([^\n+]*?!![^\n+]*?)\+\+\+")
 
 DEFAULT_REVIEW_CACHE_DIR = os.path.expanduser("~/.cache/doc_curation/accent_review")
@@ -371,35 +369,12 @@ def _strip_frontmatter(text: str) -> tuple[str, str]:
   return "", text
 
 
-def _find_all_js_include_spans(markdown_text: str) -> list[tuple[int, int, str]]:
-  """Return ``(start, end, url)`` for every balanced ``<div class="js_include" ...>`` (including nested ones)."""
-  spans: list[tuple[int, int, str]] = []
-  stack: list[tuple[int, bool, str]] = []
-  for m in _DIV_TOKEN_RE.finditer(markdown_text):
-    tok = m.group(0)
-    if tok.lower().startswith("<div"):
-      is_js = "js_include" in tok.lower()
-      url = ""
-      if is_js:
-        mu = _JS_URL_RE.search(tok)
-        if mu:
-          url = mu.group("url").strip()
-      stack.append((m.start(), is_js, url))
-    elif stack:
-      start_pos, is_js, url = stack.pop()
-      if is_js and url:
-        spans.append((start_pos, m.end(), url))
-  return spans
-
-
-def _innermost_js_include(pos: int, all_spans: Sequence[tuple[int, int, str]]) -> str | None:
-  best: tuple[int, str] | None = None
-  for s, e, url in all_spans:
-    if s <= pos < e:
-      width = e - s
-      if best is None or width < best[0]:
-        best = (width, url)
-  return best[1] if best else None
+def _find_all_js_include_blocks(markdown_text: str) -> list[include_seeker.JsIncludeBlock]:
+  """Return balanced :class:`JsIncludeBlock` entries with non-empty URLs (including nested)."""
+  return [
+    b for b in include_seeker.parse_js_includes(markdown_text, recursive=True, require_url=True)
+    if b.url.strip()
+  ]
 
 
 def _is_accent_suggestion_pair(old_s: str, new_s: str) -> bool:
@@ -419,23 +394,15 @@ def _paired_static_sibling(fp: str, from_layer: str, to_layer: str) -> str | Non
 
 def _strip_js_include_spans(body: str) -> str:
   """Remove nested ``<div class="js_include" ...>...</div>`` spans so a wrapper keeps only its own prose."""
-  spans = _find_all_js_include_spans(body)
-  if not spans:
+  if "js_include" not in body.lower():
     return body
-  # Merge overlapping/nested spans into outermost ranges
-  sorted_s = sorted(spans, key=lambda t: (t[0], -t[1]))
-  outer: list[tuple[int, int]] = []
-  for s, e, _ in sorted_s:
-    if outer and s < outer[-1][1]:
-      continue
-    outer.append((s, e))
-  parts: list[str] = []
-  pos = 0
-  for s, e in outer:
-    parts.append(body[pos:s])
-    pos = e
-  parts.append(body[pos:])
-  return "".join(parts).strip("\n")
+  stripped = include_transformer.strip_js_includes(
+    body,
+    recursive=False,
+    require_url=True,
+    collapse_blank_lines=False,
+  )
+  return stripped.strip("\n") if stripped != body else body
 
 
 def _iter_plain_leaf_details(text: str, *, skip_js_includes: bool = False) -> list[details_common.DetailBlock]:
@@ -500,10 +467,8 @@ def _extract_pp_blocks_from_file(fp: str) -> tuple[list[tuple[str, str, int]], s
 
 
 def _nearest_heading(text: str, pos: int) -> str:
-  last_h = ""
-  for hm in _HEADING_RE.finditer(text, 0, pos):
-    last_h = f"{hm.group(1)} {hm.group(2)}"
-  return last_h
+  hs = section_helper.find_headings(text[:pos], skip_frontmatter=False, skip_fenced_code=False)
+  return f"{'#' * hs[-1].level} {hs[-1].title}" if hs else ""
 
 
 @dataclasses.dataclass
@@ -928,14 +893,17 @@ def _outer_details_spans(txt: str) -> list[tuple[int, int]]:
 
 def _outer_heading_positions(txt: str) -> list[int]:
   """Return byte positions of top-level section headings outside ``<details>`` blocks."""
-  det_spans = _outer_details_spans(txt)
-  positions: list[int] = []
-  for hm in re.finditer(r"^(?:#{1,3})\s+", txt, re.M):
-    pos = hm.start()
-    if any(a <= pos < b for a, b in det_spans):
-      continue
-    positions.append(pos)
-  return positions
+  return [
+    h.start
+    for h in section_helper.find_headings(
+      txt,
+      min_level=1,
+      max_level=3,
+      skip_details=True,
+      skip_frontmatter=False,
+      skip_fenced_code=False,
+    )
+  ]
 
 
 def _filter_pp_blocks_for_shAkha(
@@ -1023,7 +991,7 @@ def _extract_clusters_from_content_or_mixed(
   extra_vp_to_tk: dict[str, list[str]] | None = None,
 ) -> list[_ClusterSpec]:
   """Extract ``(विश्वास-प्रस्तुतिः, पद-पाठः)`` clusters across inline blocks and ``js_include`` wrappers."""
-  all_inc = _find_all_js_include_spans(txt)
+  all_inc = _find_all_js_include_blocks(txt)
   outer_headings = _outer_heading_positions(txt)
   resolved_cache: dict[str, str | None] = {}
   static_pp_cache: dict[str, tuple[list[tuple[str, str, int]], str]] = {}
@@ -1038,7 +1006,8 @@ def _extract_clusters_from_content_or_mixed(
   events: list[dict[str, Any]] = []
   leaf_spans: list[tuple[int, int]] = []
   for blk in _iter_plain_leaf_details(txt):
-    inc_url = _innermost_js_include(blk.start, all_inc)
+    inc_blk = include_seeker.innermost_js_include(blk.start, all_inc)
+    inc_url = inc_blk.url.strip() if inc_blk else None
     src_file = _res_url(inc_url) if inc_url else fp
     leaf_spans.append((blk.start, blk.end))
     events.append({
@@ -1051,7 +1020,8 @@ def _extract_clusters_from_content_or_mixed(
     })
 
   # Include leaf js_include divs pointing to vishvAsa-prastutiH / sarvASh_TIkAH whose inner summary has tags (e.g. <h2>)
-  for s, e, u in all_inc:
+  for inc_blk in all_inc:
+    s, e, u = inc_blk.start, inc_blk.end, inc_blk.url.strip()
     if "/vishvAsa-prastutiH/" not in u and "/sarvASh_TIkAH/" not in u:
       continue
     if any(s <= ls and le <= e for ls, le in leaf_spans):
@@ -1292,11 +1262,12 @@ def _build_host_include_index(
       txt = open(nhfp, encoding="utf-8", errors="ignore").read()
       if "js_include" not in txt or ("vishvAsa-prastutiH" not in txt and "sarvASh_TIkAH" not in txt):
         continue
-      spans = sorted(_find_all_js_include_spans(txt), key=lambda t: (t[0], -(t[1] - t[0])))
+      spans = sorted(_find_all_js_include_blocks(txt), key=lambda b: (b.start, -(b.end - b.start)))
       outer_h = _outer_heading_positions(txt)
       last_vp: str | None = None
       last_vp_pos = -1
-      for s, _, u in spans:
+      for b in spans:
+        s, u = b.start, b.url.strip()
         if u not in res_cache:
           t = include_seeker.resolve_include_file_path(u, hugo_base_dir, nhfp)
           res_cache[u] = os.path.normpath(t) if t and os.path.isfile(t) else None
@@ -1597,7 +1568,7 @@ def _find_non_include_occurrences(txt: str, needle: str) -> list[tuple[int, int]
     return []
   _, body_no_fm = _strip_frontmatter(txt)
   fm_end = len(txt) - len(body_no_fm)
-  inc_spans = [(s, e) for s, e, _ in _find_all_js_include_spans(txt)]
+  inc_spans = [(b.start, b.end) for b in _find_all_js_include_blocks(txt)]
   hits: list[tuple[int, int]] = []
   for m in re.finditer(re.escape(needle), txt):
     ms, me = m.start(), m.end()
