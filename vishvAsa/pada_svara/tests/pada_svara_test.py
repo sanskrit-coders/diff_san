@@ -567,6 +567,7 @@ def test_review_gui_embedded_js_syntax(tmp_path: Path):
   m = re.search(r"<script>(.*?)</script>", review_gui._RENDERED_HTML, re.S)
   assert m is not None
   js = m.group(1)
+  assert '--dev: "Tiro Devanagari Sanskrit", "Adishila SanVedic", "Noto Sans Devanagari", "Annapurna SIL", serif;' in review_gui._RENDERED_HTML
   assert "--dev-font-size: 26px;" in review_gui._RENDERED_HTML
   assert "applyEditorFont" in review_gui._RENDERED_HTML
   assert 'id="refreshBtn"' in review_gui._RENDERED_HTML and 'onclick="reloadUi()"' in review_gui._RENDERED_HTML

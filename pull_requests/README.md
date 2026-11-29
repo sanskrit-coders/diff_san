@@ -35,7 +35,7 @@ GitHub authentication is auto-resolved in order from `--token`, `GITHUB_TOKEN`/`
 ## Screenshots
 
 ### Single-Pane Word-Flow Diff (Default)
-Matches changed space-separated strings inline across reflowed paragraphs and line breaks cleanly, with Vedic/Devanagari font sizing (`Adishila SanVedic`, 26px) and inline Sanskrit review threads:
+Matches changed space-separated strings inline across reflowed paragraphs and line breaks cleanly, with Vedic/Devanagari font sizing (`Tiro Devanagari Sanskrit`, 26px) and inline Sanskrit review threads:
 
 ![Single-pane word-flow diff](https://raw.githubusercontent.com/sanskrit-coders/diff_san/master/pull_requests/docs/screenshots/single_pane_word.png)
 

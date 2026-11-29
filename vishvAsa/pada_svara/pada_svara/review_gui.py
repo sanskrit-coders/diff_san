@@ -1169,7 +1169,7 @@ _RENDERED_HTML = r"""<!DOCTYPE html>
     --red-soft: #fdedec;
     --blue: #1b4f72;
     --blue-soft: #ebf5fb;
-    --dev: "Adishila SanVedic", "Tiro Devanagari Sanskrit", "Noto Sans Devanagari", "Annapurna SIL", serif;
+    --dev: "Tiro Devanagari Sanskrit", "Adishila SanVedic", "Noto Sans Devanagari", "Annapurna SIL", serif;
     --dev-font-size: 26px;
   }
   * { box-sizing: border-box; }

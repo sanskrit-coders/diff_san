@@ -1101,7 +1101,7 @@ def test_frontend_js_renders_char_diffs_and_comments(tmp_path: Path):
 
   html_src = pr_review_gui.load_html_template()
 
-  assert '--dev: "Adishila SanVedic", "Tiro Devanagari Sanskrit", "Noto Sans Devanagari", "Annapurna SIL", serif;' in html_src
+  assert '--dev: "Tiro Devanagari Sanskrit", "Adishila SanVedic", "Noto Sans Devanagari", "Annapurna SIL", serif;' in html_src
   assert "--dev-font-size: 26px;" in html_src
   assert "font-size: 20px;" in html_src
   assert "--ins-char: #fef3c7;" in html_src

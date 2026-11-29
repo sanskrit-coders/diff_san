@@ -827,6 +827,7 @@ def test_pure_js_diff_engine_parity_and_static_export_with_gap_expand(tmp_path: 
     "  if (global.document.activeElement !== ldMainEl) throw new Error('local_diff Escape did not focus #mainPane');\n"
     "})().catch(err => { console.error(err); process.exit(1); });\n"
   )
+  assert '--dev: "Tiro Devanagari Sanskrit", "Adishila SanVedic", "Noto Sans Devanagari", "Annapurna SIL", serif;' in static_html
   assert '<u class="sc-key sc-ctrl">R</u>efresh' in static_html
   assert '<u class="sc-key sc-alt">S</u>ingle' in static_html
   assert '<u class="sc-key sc-ctrl">F</u>ind' in static_html

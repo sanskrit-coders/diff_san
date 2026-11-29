@@ -16,9 +16,9 @@ Interactive FastAPI web reviewer for GitHub Pull Requests across an entire organ
 - **Default Single-Pane Word Flow** (`Alt+S` toggles 2-pane LHS/RHS) — matches space-separated strings across line breaks cleanly without failing on blank lines or reflowed paragraphs.
 - **Character & Vedic Grapheme Modes** — preserves trailing Vedic accent marks (including `U+1CD3` `᳓`) on grapheme clusters, or switches to raw Unicode codepoints.
 - **Unicode Normalization & Punctuation Filtering** — optional `NFC`/`NFD`/`NFKC` normalization and `Ignore punct` (`।`, `॥`, ASCII/Indic punctuation), inspired by [`bhashika-org-in/wordiff`](https://github.com/bhashika-org-in/wordiff).
-- **Custom Theme Settings** — `⚙ Settings` color pickers (persisted across `pull_requests_san` and `local-diff-san`), lighter pastel deletion highlights, yellowish additions, and `Adishila SanVedic` Devanagari font sizing.
+- **Custom Theme Settings** — `⚙ Settings` color pickers (persisted across `pull_requests_san` and `local-diff-san`), lighter pastel deletion highlights, yellowish additions, and `Tiro Devanagari Sanskrit` Devanagari font sizing.
 - **Full PR Workflow** — inline comments (`Ctrl+Click` any hunk line or click `+💬` / line number), line-range comments, expandable collapsed lines above/between/below hunks, thread replies, draft batching, approvals/request-changes reviews, resolve/unresolve threads, mergeability & 3-way merge conflict diff inspection, open in main browser (`Alt+B`), merge PR (`Alt+Shift+M`), close/reopen PR (`Alt+Shift+C`).
-- **Scholarship Typography & Local Helpers** — uses the `Adishila SanVedic` Devanagari font stack, GoldenDict lookup, and IntelliJ IDEA jump-to-line support.
+- **Scholarship Typography & Local Helpers** — uses the `Tiro Devanagari Sanskrit` Devanagari font stack, GoldenDict lookup, and IntelliJ IDEA jump-to-line support.
 
 - **Static website bundle ([`pull_requests/` web app](https://sanskrit-coders.github.io/diff_san/pull_requests/))** — load any GitHub Pull Request directly in your browser via GitHub REST API + pure-JS `DiffSanEngine` (`pull_requests_san --export-static docs/pull_requests/index.html`).
 
@@ -64,7 +64,7 @@ Review UI and corpus scanner for Sanskrit Vedic accent fix suggestions (`[[OLD|N
 
 - **Aligned three-layer context** — displays active/inactive `[[OLD|NEW]]` suggestions in `विश्वास-प्रस्तुतिः`, collapsible `मूलम्`, and `पद-पाठः` provenance bullets (`±n` configurable lines).
 - **Dedicated `With !!` feedback queue** — keeps `Pending` focused by separating `+++(...!!)+++` flagged items, with inline feedback editing, undo (`Ctrl+Z`), and rescan (`Ctrl+R`).
-- **Typography, lookup & VCS integration** — uses `Adishila SanVedic`, GoldenDict prātipadika lookup chips, IntelliJ IDEA `--line` links, `js_include` prefill sync, and scoped `git diff` / `git commit --only`.
+- **Typography, lookup & VCS integration** — uses `Tiro Devanagari Sanskrit`, GoldenDict prātipadika lookup chips, IntelliJ IDEA `--line` links, `js_include` prefill sync, and scoped `git diff` / `git commit --only`.
 
 ```bash
 pip install -e ./vishvAsa/pada_svara
