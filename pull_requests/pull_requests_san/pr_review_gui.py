@@ -230,6 +230,9 @@ def _register_read_routes(
   default_owner: str,
   default_state: str,
   default_repo: str,
+  explicit_owner: bool = False,
+  explicit_state: bool = False,
+  explicit_repo: bool = False,
 ) -> None:
   session = store.session
 
@@ -245,6 +248,9 @@ def _register_read_routes(
       "default_owner": session.default_owner,
       "default_state": default_state,
       "default_repo": default_repo,
+      "explicit_owner": explicit_owner,
+      "explicit_state": explicit_state,
+      "explicit_repo": explicit_repo,
       "has_token": bool(session.client.token),
       "auth_user": session.client.get_authenticated_user(),
       "diff_modes": list(pr_review.VALID_DIFF_MODES),
@@ -589,6 +595,9 @@ def create_app(
   default_owner: str = pr_review.DEFAULT_OWNER,
   default_state: str = "pend_comm",
   default_repo: str = "",
+  explicit_owner: bool = False,
+  explicit_state: bool = False,
+  explicit_repo: bool = False,
   token: str | None = None,
   local_org_dir: str | None = pr_review.DEFAULT_LOCAL_ORG_DIR,
   session: pr_review.PRReviewSession | None = None,
@@ -608,7 +617,16 @@ def create_app(
 
   app = FastAPI(title="GitHub PR Character-Level Reviewer", lifespan=_lifespan)
   app.state.store = store
-  _register_read_routes(app, store, default_owner=default_owner, default_state=default_state, default_repo=default_repo)
+  _register_read_routes(
+    app,
+    store,
+    default_owner=default_owner,
+    default_state=default_state,
+    default_repo=default_repo,
+    explicit_owner=explicit_owner,
+    explicit_state=explicit_state,
+    explicit_repo=explicit_repo,
+  )
   _register_mutation_routes(app, store)
   _register_local_routes(app, store)
   return app
@@ -633,9 +651,9 @@ def _kill_other_server_instances() -> list[int]:
 
 def main(argv: Sequence[str] | None = None) -> int:
   p = argparse.ArgumentParser(description="Launch pull_requests_san — GitHub PR Reviewer for Sanskrit scholarship.")
-  p.add_argument("--owner", default=pr_review.DEFAULT_OWNER, help="GitHub organization/user (default: vishvAsa).")
-  p.add_argument("--state", default="pend_comm", choices=["pend_comm", "open", "merged", "all"], help="PR state filter (default: pend_comm).")
-  p.add_argument("--repo", default="", help="Optional single repo name filter.")
+  p.add_argument("--owner", default=None, help=f"GitHub organization/user (default: {pr_review.DEFAULT_OWNER}).")
+  p.add_argument("--state", default=None, choices=["pend_comm", "open", "merged", "all"], help="PR state filter (default: pend_comm).")
+  p.add_argument("--repo", default=None, help="Optional single repo name filter.")
   p.add_argument("--token", default=None, help="GitHub token (defaults to env, gh CLI config, or tokens.toml).")
   p.add_argument("--local-org-dir", default=pr_review.DEFAULT_LOCAL_ORG_DIR, help="Optional local checkout root for opening files in IDEA.")
   p.add_argument("--port", type=int, default=8770, help="Port to bind on 127.0.0.1 (default: 8770 or next free port).")
@@ -658,10 +676,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         _launch_browser(url)
       return 0
 
+  explicit_owner = args.owner is not None
+  explicit_state = args.state is not None
+  explicit_repo = args.repo is not None
   app = create_app(
-    default_owner=args.owner,
-    default_state=args.state,
-    default_repo=args.repo,
+    default_owner=args.owner if explicit_owner else pr_review.DEFAULT_OWNER,
+    default_state=args.state if explicit_state else "pend_comm",
+    default_repo=args.repo if explicit_repo else "",
+    explicit_owner=explicit_owner,
+    explicit_state=explicit_state,
+    explicit_repo=explicit_repo,
     token=args.token,
     local_org_dir=args.local_org_dir,
   )

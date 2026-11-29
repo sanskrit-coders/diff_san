@@ -1196,7 +1196,7 @@
 <body>
 <header>
   <div class="row" id="headerFilterRow">
-    <label id="ownerWrap">Owner: <input id="ownerInput" type="text" value="vishvAsa" style="width:86px;" /></label>
+    <label id="ownerWrap">Owner: <input id="ownerInput" type="text" value="vishvAsa" style="width:86px;" onkeydown="if(event.key==='Enter') loadPrList(false)" /></label>
     <span id="staticPrControls" class="row" style="gap:4px; display:none;">
       <label>PR: <input id="staticPrUrlInput" type="text" placeholder="owner/repo or PR URL..." style="width:165px;" onkeydown="if(event.key==='Enter') loadStaticPrFromInput()" /></label>
       <button id="staticLoadPrBtn" class="primary" type="button" onclick="loadStaticPrFromInput()">Load</button>
@@ -6090,6 +6090,24 @@ function handleSharedDiffKeydown(ev, navCtx = null) {
     if (diffEl) diffEl.innerHTML = "";
   }
 
+  const STATIC_LAST_PR_KEY = "github_pr_review_static_last_location";
+
+  function _saveStaticLastRef(refStr) {
+    try {
+      if (typeof localStorage !== "undefined" && refStr) {
+        localStorage.setItem(STATIC_LAST_PR_KEY, String(refStr));
+      }
+    } catch (_) {}
+  }
+
+  function _loadStaticLastRef() {
+    try {
+      return typeof localStorage !== "undefined" ? (localStorage.getItem(STATIC_LAST_PR_KEY) || "").trim() : "";
+    } catch (_) {
+      return "";
+    }
+  }
+
   async function openStaticPrRef(refText, opts = {}) {
     const inp = document.getElementById("staticPrUrlInput");
     if (inp && refText) inp.value = refText;
@@ -6114,11 +6132,13 @@ function handleSharedDiffKeydown(ev, navCtx = null) {
         if (typeof populateRepoSelect === "function") populateRepoSelect(side.repos, parsed.repo);
         if (typeof applyPrFilters === "function") applyPrFilters();
       }
+      _saveStaticLastRef(`${parsed.owner}/${parsed.repo}#${parsed.number}`);
     } else {
       _updateStaticPrUrlQuery(`${parsed.owner}/${parsed.repo}`, preserveTargetParams);
       if (typeof loadPrList === "function") {
         await loadPrList(false, parsed.repo);
       }
+      _saveStaticLastRef(`${parsed.owner}/${parsed.repo}`);
     }
   }
 
@@ -6239,6 +6259,13 @@ function handleSharedDiffKeydown(ev, navCtx = null) {
       await openStaticPrRef(queryPr, { preserveTargetParams: true });
       return { handledInitialLoad: true };
     }
+    const savedStaticRef = _loadStaticLastRef();
+    if (savedStaticRef) {
+      try {
+        await openStaticPrRef(savedStaticRef);
+        return { handledInitialLoad: true };
+      } catch (_) {}
+    }
     if (typeof allPrs !== "undefined") allPrs = staticRecentPrs.slice();
     if (typeof populateRepoSelect === "function") populateRepoSelect([], "");
     if (typeof applyPrFilters === "function") applyPrFilters();
@@ -6252,12 +6279,47 @@ function handleSharedDiffKeydown(ev, navCtx = null) {
   globalScope.openStaticPrRef = openStaticPrRef;
   globalScope.loadStaticPrFromInput = loadStaticPrFromInput;
   globalScope.loadStaticSamplePr = loadStaticSamplePr;
+  globalScope.saveStaticPrLastRef = _saveStaticLastRef;
   globalScope.toggleStaticTokenRow = toggleStaticTokenRow;
   globalScope.saveStaticGithubToken = saveStaticGithubToken;
   globalScope.initStaticPrMode = initStaticPrMode;
 })(typeof window !== "undefined" ? window : globalThis);
 
 const IS_STATIC_HOST = true || (typeof window !== "undefined" && window.location && window.location.protocol === "file:");
+const PR_LAST_LOCATION_STORAGE_KEY = "github_pr_review_last_location";
+let _prLocationReady = false;
+
+function loadSavedPrLocation() {
+  try {
+    const raw = typeof localStorage !== "undefined" ? localStorage.getItem(PR_LAST_LOCATION_STORAGE_KEY) : null;
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return (parsed && typeof parsed === "object") ? parsed : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function savePrLocation() {
+  if (IS_STATIC_HOST || !_prLocationReady) return;
+  try {
+    if (typeof localStorage === "undefined") return;
+    const ownerEl = document.getElementById("ownerInput");
+    const stateEl = document.getElementById("stateSelect");
+    const repoEl = document.getElementById("repoSelect");
+    const loc = {
+      owner: normalizeOwnerInput(ownerEl ? ownerEl.value : ""),
+      state: (stateEl && stateEl.value) || "pend_comm",
+      repo: (repoEl && repoEl.value) || "",
+      pr_owner: activePrKey?.owner || "",
+      pr_repo: activePrKey?.repo || "",
+      pr_number: activePrKey?.number || null,
+      file: selectedFileFilter || "",
+    };
+    localStorage.setItem(PR_LAST_LOCATION_STORAGE_KEY, JSON.stringify(loc));
+  } catch (_) {}
+}
+
 let allPrs = [];
 let filteredPrs = [];
 let activePrKey = null;
@@ -6504,6 +6566,7 @@ function populateRepoSelect(repos, preferredRepo = null) {
   repoSel.innerHTML = `<option value="">All repos (${allPrs.length})</option>` +
     list.map(r => `<option value="${esc(r)}">${esc(r)} (${repoCounts[r] || 0})</option>`).join("");
   if (prevRepo && list.includes(prevRepo)) repoSel.value = prevRepo;
+  else repoSel.value = "";
 }
 
 function getDiffMode() {
@@ -6600,12 +6663,36 @@ async function init() {
     const res = await initStaticPrMode();
     if (res && res.handledInitialLoad) return;
   }
+  let startRepo = "";
+  let savedPrTarget = null;
+  const savedLoc = loadSavedPrLocation();
   try {
     metaInfo = await apiJson("/api/meta", null, "Failed to load metadata");
-    if (metaInfo.default_owner) document.getElementById("ownerInput").value = metaInfo.default_owner;
-    if (metaInfo.default_state) {
-      document.getElementById("stateSelect").value = metaInfo.default_state;
-      updateStateFilterPills(metaInfo.default_state);
+    const validStates = ["pend_comm", "open", "merged", "all"];
+    const startOwner = (!metaInfo.explicit_owner && !pendingPrDeepLink?.owner && savedLoc?.owner)
+      ? savedLoc.owner
+      : (metaInfo.default_owner || "");
+    if (startOwner) document.getElementById("ownerInput").value = startOwner;
+    const startState = (!metaInfo.explicit_state && savedLoc?.state && validStates.includes(savedLoc.state))
+      ? savedLoc.state
+      : (metaInfo.default_state || "pend_comm");
+    document.getElementById("stateSelect").value = startState;
+    updateStateFilterPills(startState);
+    startRepo = (!metaInfo.explicit_repo && !pendingPrDeepLink && savedLoc?.repo !== undefined)
+      ? String(savedLoc.repo || "")
+      : (metaInfo.default_repo || "");
+    const explicitOverrideMismatch = Boolean(
+      (metaInfo.explicit_owner && savedLoc?.owner && savedLoc.owner.toLowerCase() !== String(metaInfo.default_owner || "").toLowerCase())
+      || (metaInfo.explicit_state && savedLoc?.state && savedLoc.state !== metaInfo.default_state)
+      || (metaInfo.explicit_repo && savedLoc?.pr_repo && metaInfo.default_repo && savedLoc.pr_repo !== metaInfo.default_repo)
+    );
+    if (!pendingPrDeepLink && !explicitOverrideMismatch && savedLoc?.pr_repo && savedLoc?.pr_number) {
+      savedPrTarget = {
+        owner: savedLoc.pr_owner || "",
+        repo: savedLoc.pr_repo,
+        number: Number(savedLoc.pr_number),
+        file: savedLoc.file || "",
+      };
     }
     const badge = document.getElementById("authBadge");
     if (metaInfo.auth_user?.login) {
@@ -6625,7 +6712,9 @@ async function init() {
     showError(e.message);
   }
   _prBackendReady = true;
-  await loadPrList(false, metaInfo.default_repo || "");
+  await loadPrList(false, startRepo, savedPrTarget);
+  _prLocationReady = true;
+  savePrLocation();
   if (pendingPrDeepLink?.owner && pendingPrDeepLink?.repo && pendingPrDeepLink?.number) {
     const alreadyOpen = activePrKey
       && activePrKey.owner.toLowerCase() === pendingPrDeepLink.owner.toLowerCase()
@@ -6641,7 +6730,7 @@ async function init() {
   }
 }
 
-async function loadPrList(forceRefresh = false, preferredRepo = null) {
+async function loadPrList(forceRefresh = false, preferredRepo = null, preferredPr = null) {
   showError("");
   const owner = normalizeOwnerInput(document.getElementById("ownerInput").value);
   const state = document.getElementById("stateSelect").value || "pend_comm";
@@ -6661,19 +6750,36 @@ async function loadPrList(forceRefresh = false, preferredRepo = null) {
     const data = await apiJson(`/api/prs?${params.toString()}`, null, "Failed to fetch pull requests");
     if (reqId !== prListReqSeq) return;
     allPrs = data.prs || [];
-    populateRepoSelect(data.repos || [], preferredRepo);
+    let effectivePreferredRepo = preferredRepo;
+    if (!metaInfo?.explicit_repo && effectivePreferredRepo && allPrs.length && !allPrs.some(p => p.repo === effectivePreferredRepo)) {
+      effectivePreferredRepo = "";
+    }
+    populateRepoSelect(data.repos || [], effectivePreferredRepo);
     applyPrFilters();
     if (activePrKey && !allPrs.some(p => p.owner === activePrKey.owner && p.repo === activePrKey.repo && p.number === activePrKey.number)) {
       activePrKey = null;
       activePrData = null;
     }
     if (!activePrKey && filteredPrs.length) {
-      const first = filteredPrs[0];
-      await openPr(first.owner, first.repo, first.number, false);
+      const savedMatch = preferredPr
+        ? filteredPrs.find(p =>
+            (!preferredPr.owner || p.owner.toLowerCase() === preferredPr.owner.toLowerCase())
+            && p.repo === preferredPr.repo
+            && Number(p.number) === Number(preferredPr.number)
+          )
+        : null;
+      const targetPr = savedMatch || filteredPrs[0];
+      await openPr(targetPr.owner, targetPr.repo, targetPr.number, false);
+      if (savedMatch && preferredPr?.file && (activePrData?.files || []).some(f => f.filename === preferredPr.file)) {
+        selectedFileFilter = preferredPr.file;
+        renderFileSidebar();
+        renderActivePrFiles();
+      }
     } else if (!filteredPrs.length) {
       activePrData = null;
       renderActivePr();
     }
+    savePrLocation();
     setStatus(forceRefresh ? "Refreshed" : "", 2000);
     _lastGithubRefreshAt = Date.now();
   } catch (e) {
@@ -6697,6 +6803,7 @@ function applyPrFilters() {
     );
   });
   renderPrSidebar();
+  savePrLocation();
 }
 
 function mergeStatusInfo(prLike, detail = null) {
@@ -6951,6 +7058,10 @@ async function openPr(owner, repo, number, forceRefresh = false, { preserveUi = 
       }
     }
     renderActivePr();
+    savePrLocation();
+    if (IS_STATIC_HOST && data && !data.summary?.is_sample && typeof saveStaticPrLastRef === "function") {
+      saveStaticPrLastRef(`${owner}/${repo}#${number}`);
+    }
     setStatus(forceRefresh ? `Refreshed ${repo}#${number}` : "", 2000);
   } catch (e) {
     showError(e.message);
@@ -7135,6 +7246,7 @@ async function refreshAll({ isAuto = false } = {}) {
       mainPaneEl.scrollTop = prevMainScrollTop;
     }
     _lastGithubRefreshAt = Date.now();
+    savePrLocation();
     setStatus(isAuto ? "Auto-refreshed" : "Refreshed", 2500);
   } catch (e) {
     _lastGithubRefreshAt = Date.now();
@@ -7159,6 +7271,7 @@ function selectFileFilter(filename) {
   selectedFileFilter = selectedFileFilter === filename ? "" : filename;
   renderFileSidebar();
   renderActivePrFiles();
+  savePrLocation();
 }
 
 function renderFileSidebar() {

@@ -1958,6 +1958,36 @@ def test_frontend_js_renders_char_diffs_and_comments(tmp_path: Path):
     "  if (!fetched.some(c => c.method === 'PATCH' && c.url.endsWith('/review_comment/1001'))) {\n"
     "    throw new Error('Submitted review comment edit did not PATCH /review_comment/1001');\n"
     "  }\n"
+    "  // Previous location (owner, state, repo, PR, file) saves in localStorage and restores when server has no explicit CLI overrides\n"
+    "  localStorage.setItem(PR_LAST_LOCATION_STORAGE_KEY, JSON.stringify({\n"
+    "    owner: 'sanskrit-coders', state: 'open', repo: 'stotra', pr_owner: 'sanskrit-coders', pr_repo: 'stotra', pr_number: 77, file: '02.md',\n"
+    "  }));\n"
+    "  const savedPrSummary = Object.assign({}, samplePr.summary, { owner: 'sanskrit-coders', repo: 'stotra', number: 77, title: 'Saved PR' });\n"
+    "  const savedPrDetail = Object.assign({}, samplePr, { summary: savedPrSummary });\n"
+    "  const firstPrSummary = Object.assign({}, samplePr.summary, { owner: 'sanskrit-coders', repo: 'other', number: 11, title: 'Other PR' });\n"
+    "  const origFetchForLoc = global.fetch;\n"
+    "  let mockMetaExplicit = false;\n"
+    "  const locFetches = [];\n"
+    "  global.fetch = async (url, opts) => {\n"
+    "    locFetches.push(url);\n"
+    "    if (url.startsWith('/api/meta')) return { ok: true, json: async () => ({ default_owner: 'vishvAsa', default_state: 'pend_comm', default_repo: '', explicit_owner: mockMetaExplicit, explicit_state: mockMetaExplicit, explicit_repo: mockMetaExplicit, has_token: true }) };\n"
+    "    if (url.startsWith('/api/prs')) return { ok: true, json: async () => ({ prs: [firstPrSummary, savedPrSummary], repos: ['other', 'stotra'] }) };\n"
+    "    if (url.includes('/api/pr/sanskrit-coders/stotra/77')) return { ok: true, json: async () => savedPrDetail };\n"
+    "    if (url.includes('/api/pr/')) return { ok: true, json: async () => Object.assign({}, samplePr, { summary: firstPrSummary }) };\n"
+    "    return origFetchForLoc(url, opts);\n"
+    "  };\n"
+    "  activePrKey = null; activePrData = null; pendingPrDeepLink = null; _prLocationReady = false;\n"
+    "  await init();\n"
+    "  if (!locFetches.some(u => u.includes('owner=sanskrit-coders') && u.includes('state=open')) || activePrKey?.number !== 77 || elems['repoSelect'].value !== 'stotra' || selectedFileFilter !== '02.md') {\n"
+    "    throw new Error('PR init() did not restore saved location from localStorage: ' + JSON.stringify({ activePrKey, repo: elems['repoSelect'].value, file: selectedFileFilter, locFetches }));\n"
+    "  }\n"
+    "  mockMetaExplicit = true; activePrKey = null; activePrData = null; _prLocationReady = false;\n"
+    "  locFetches.length = 0;\n"
+    "  await init();\n"
+    "  if (!locFetches.some(u => u.includes('owner=vishvAsa') && u.includes('state=pend_comm')) || activePrKey?.number !== 11) {\n"
+    "    throw new Error('PR init() with explicit CLI meta unexpectedly overrode defaults with localStorage: ' + JSON.stringify({ activePrKey, locFetches }));\n"
+    "  }\n"
+    "  global.fetch = origFetchForLoc;\n"
     "})().catch(err => { console.error(err); process.exit(1); });\n"
   )
   js_file = tmp_path / "test_github_gui.js"
@@ -2304,3 +2334,22 @@ def test_kill_other_server_instances_and_main_lifecycle(tmp_path: Path, monkeypa
   finally:
     httpd.shutdown()
     httpd.server_close()
+
+  # Verify explicit_owner/explicit_state/explicit_repo flags in /api/meta distinguish default vs CLI-specified args
+  from fastapi.testclient import TestClient
+  from pull_requests_san import pr_review
+
+  default_meta = TestClient(pr_review_gui.create_app(session=pr_review.PRReviewSession(client=pr_review.GitHubClient(token=None)))).get("/api/meta").json()
+  assert default_meta["explicit_owner"] is False and default_meta["explicit_state"] is False and default_meta["explicit_repo"] is False
+  cli_meta = TestClient(
+    pr_review_gui.create_app(
+      default_owner="customOrg",
+      default_state="open",
+      default_repo="r1",
+      explicit_owner=True,
+      explicit_state=True,
+      explicit_repo=True,
+      session=pr_review.PRReviewSession(client=pr_review.GitHubClient(token=None), default_owner="customOrg"),
+    )
+  ).get("/api/meta").json()
+  assert cli_meta["explicit_owner"] is True and cli_meta["explicit_state"] is True and cli_meta["explicit_repo"] is True

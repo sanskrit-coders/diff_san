@@ -938,6 +938,24 @@
     if (diffEl) diffEl.innerHTML = "";
   }
 
+  const STATIC_LAST_PR_KEY = "github_pr_review_static_last_location";
+
+  function _saveStaticLastRef(refStr) {
+    try {
+      if (typeof localStorage !== "undefined" && refStr) {
+        localStorage.setItem(STATIC_LAST_PR_KEY, String(refStr));
+      }
+    } catch (_) {}
+  }
+
+  function _loadStaticLastRef() {
+    try {
+      return typeof localStorage !== "undefined" ? (localStorage.getItem(STATIC_LAST_PR_KEY) || "").trim() : "";
+    } catch (_) {
+      return "";
+    }
+  }
+
   async function openStaticPrRef(refText, opts = {}) {
     const inp = document.getElementById("staticPrUrlInput");
     if (inp && refText) inp.value = refText;
@@ -962,11 +980,13 @@
         if (typeof populateRepoSelect === "function") populateRepoSelect(side.repos, parsed.repo);
         if (typeof applyPrFilters === "function") applyPrFilters();
       }
+      _saveStaticLastRef(`${parsed.owner}/${parsed.repo}#${parsed.number}`);
     } else {
       _updateStaticPrUrlQuery(`${parsed.owner}/${parsed.repo}`, preserveTargetParams);
       if (typeof loadPrList === "function") {
         await loadPrList(false, parsed.repo);
       }
+      _saveStaticLastRef(`${parsed.owner}/${parsed.repo}`);
     }
   }
 
@@ -1087,6 +1107,13 @@
       await openStaticPrRef(queryPr, { preserveTargetParams: true });
       return { handledInitialLoad: true };
     }
+    const savedStaticRef = _loadStaticLastRef();
+    if (savedStaticRef) {
+      try {
+        await openStaticPrRef(savedStaticRef);
+        return { handledInitialLoad: true };
+      } catch (_) {}
+    }
     if (typeof allPrs !== "undefined") allPrs = staticRecentPrs.slice();
     if (typeof populateRepoSelect === "function") populateRepoSelect([], "");
     if (typeof applyPrFilters === "function") applyPrFilters();
@@ -1100,6 +1127,7 @@
   globalScope.openStaticPrRef = openStaticPrRef;
   globalScope.loadStaticPrFromInput = loadStaticPrFromInput;
   globalScope.loadStaticSamplePr = loadStaticSamplePr;
+  globalScope.saveStaticPrLastRef = _saveStaticLastRef;
   globalScope.toggleStaticTokenRow = toggleStaticTokenRow;
   globalScope.saveStaticGithubToken = saveStaticGithubToken;
   globalScope.initStaticPrMode = initStaticPrMode;

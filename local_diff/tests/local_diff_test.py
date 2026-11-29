@@ -160,7 +160,10 @@ def test_local_diff_fastapi_endpoints_and_cli_errors(tmp_path: Path, monkeypatch
   assert 'id="helpBtn"' in idx_html and 'id="helpPane"' in idx_html
   meta = tc.get("/api/meta").json()
   assert meta["spec"]["mode"] == "git_head"
+  assert meta["explicit_spec"] is False
   assert "word" in meta["diff_modes"]
+  explicit_meta = TestClient(server.create_app(initial_spec=core.LocalDiffSpec(mode="git_dir", paths=[str(repo)]), explicit_spec=True)).get("/api/meta").json()
+  assert explicit_meta["explicit_spec"] is True
 
   diff_res = tc.get("/api/diff?diff_mode=word").json()
   assert diff_res["active_item"]["status"] == "modified"
@@ -347,6 +350,22 @@ def test_local_diff_fastapi_endpoints_and_cli_errors(tmp_path: Path, monkeypatch
       assert captured_compares[0]["mode"] == "git_head"
       assert captured_compares[0]["paths"] == [str(f1.resolve())]
       assert captured_compares[0]["open_browser_if_idle"] is True
+      assert captured_compares[0]["explicit"] is True
+
+    # Launching with 0 args outside any git repo still starts server (explicit_spec=False) so browser localStorage can restore previous location
+    non_git = tmp_path / "non_git_dir"
+    non_git.mkdir()
+    orig_cwd = Path.cwd()
+    created_apps: list = []
+    with monkeypatch.context() as mp:
+      mp.chdir(non_git)
+      mp.setenv("DIFF_SAN_SERVER_REGISTRY_DIR", str(tmp_path / "ld_reg_nongit"))
+      mp.setattr(server.local_helpers, "probe_running_server", lambda *a, **kw: None)
+      mp.setattr(server.local_helpers, "kill_other_server_instances", lambda **kw: [])
+      mp.setattr(server.local_helpers, "find_free_port", lambda p: p)
+      mp.setattr(server.uvicorn, "run", lambda app_obj, **kw: created_apps.append(app_obj))
+      assert server.main(["--no-browser", "--port", "18773"]) == 0
+    assert created_apps and created_apps[0].state.holder.explicit_spec is False
   finally:
     ld_httpd.shutdown()
     ld_httpd.server_close()
@@ -558,6 +577,29 @@ def test_local_diff_frontend_js_renders_settings_and_diff(tmp_path: Path):
     "  }\n"
     "  if (workspaceData.items.length !== 0 || elems['diffContainer'].innerHTML.indexOf('No changed files found') === -1) {\n"
     "    throw new Error('local_diff did not reload to 0 changed files after commit+push');\n"
+    "  }\n"
+    "  // Previous location persists in localStorage and restores when server has explicit_spec=false\n"
+    "  lsStore[LOCAL_DIFF_LAST_LOCATION_KEY] = JSON.stringify({ mode: 'git_head', paths: ['/saved/repo'], rev: 'HEAD', active_id: 'saved:1' });\n"
+    "  const savedWsResp = Object.assign({}, sampleWs, { spec: { mode: 'git_dir', paths: ['/saved/repo'], rev: 'HEAD' }, spec_version: 5, active_item: sampleWs.items[0] });\n"
+    "  const cwdWsResp = Object.assign({}, sampleWs, { spec: { mode: 'git_dir', paths: ['/other/cwd'], rev: 'HEAD' }, spec_version: 1, active_item: sampleWs.items[0] });\n"
+    "  const beforeRestoreFetch = fetched.length;\n"
+    "  let mockExplicit = false;\n"
+    "  global.fetch = async (url, opts) => {\n"
+    "    fetched.push({ url, opts });\n"
+    "    if (url.startsWith('/api/meta')) return { ok: true, json: async () => ({ spec: cwdWsResp.spec, spec_version: 1, explicit_spec: mockExplicit }) };\n"
+    "    if (url === '/api/compare') return { ok: true, json: async () => savedWsResp };\n"
+    "    return { ok: true, json: async () => cwdWsResp };\n"
+    "  };\n"
+    "  await init();\n"
+    "  const restoreCompare = fetched.slice(beforeRestoreFetch).find(c => c.url === '/api/compare');\n"
+    "  if (!restoreCompare || !String(restoreCompare.opts?.body || '').includes('/saved/repo') || !String(restoreCompare.opts?.body || '').includes('saved:1')) {\n"
+    "    throw new Error('init() did not restore saved location from localStorage: ' + JSON.stringify(fetched.slice(beforeRestoreFetch)));\n"
+    "  }\n"
+    "  mockExplicit = true;\n"
+    "  const beforeExplicitFetch = fetched.length;\n"
+    "  await init();\n"
+    "  if (fetched.slice(beforeExplicitFetch).some(c => c.url === '/api/compare')) {\n"
+    "    throw new Error('init() with explicit_spec=true unexpectedly overrode CLI spec with localStorage');\n"
     "  }\n"
     "})().catch(err => { console.error(err); process.exit(1); });\n"
   )

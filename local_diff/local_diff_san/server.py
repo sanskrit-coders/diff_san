@@ -71,6 +71,7 @@ class _CompareRequest(BaseModel):
   normalize: str = "none"
   ignore_punct: bool = False
   open_browser_if_idle: bool = False
+  explicit: bool | None = None
 
 
 class _CommitRequest(BaseModel):
@@ -84,9 +85,10 @@ class _CommitRequest(BaseModel):
 
 
 class _StateHolder:
-  def __init__(self, initial_spec: core.LocalDiffSpec) -> None:
+  def __init__(self, initial_spec: core.LocalDiffSpec, *, explicit_spec: bool = False) -> None:
     self.lock = threading.RLock()
     self.spec = initial_spec
+    self.explicit_spec = explicit_spec
     self.spec_version = 1
     self.allow_missing_committed = False
     self.active_sse_clients = 0
@@ -125,9 +127,9 @@ def _spec_from_request(req: _CompareRequest, current: core.LocalDiffSpec) -> cor
   return core.LocalDiffSpec(mode=current.mode, left_path=current.left_path, right_path=current.right_path, paths=list(current.paths), rev=rev)
 
 
-def create_app(*, initial_spec: core.LocalDiffSpec | None = None) -> FastAPI:
+def create_app(*, initial_spec: core.LocalDiffSpec | None = None, explicit_spec: bool = False) -> FastAPI:
   """Create the FastAPI application for local file and Git HEAD diff viewing."""
-  holder = _StateHolder(initial_spec or core.resolve_spec_from_paths([]))
+  holder = _StateHolder(initial_spec or core.resolve_spec_from_paths([]), explicit_spec=explicit_spec)
 
   @asynccontextmanager
   async def _lifespan(_app: FastAPI):
@@ -151,6 +153,7 @@ def create_app(*, initial_spec: core.LocalDiffSpec | None = None) -> FastAPI:
         "supports_paths": True,
         "spec_version": holder.spec_version,
         "has_active_ui": holder.active_sse_clients > 0,
+        "explicit_spec": holder.explicit_spec,
         "spec": holder.spec.to_dict(),
         "diff_modes": list(VALID_DIFF_MODES),
         "normalizations": list(VALID_NORMALIZATIONS),
@@ -227,6 +230,8 @@ def create_app(*, initial_spec: core.LocalDiffSpec | None = None) -> FastAPI:
           ignore_punct=req.ignore_punct,
         )
         holder.spec = next_spec
+        if req.explicit is not None:
+          holder.explicit_spec = bool(req.explicit)
         holder.allow_missing_committed = False
         holder.spec_version += 1
         active_ui = holder.active_sse_clients > 0
@@ -315,7 +320,12 @@ def create_app(*, initial_spec: core.LocalDiffSpec | None = None) -> FastAPI:
   return app
 
 
-def _compare_payload_from_spec(spec: core.LocalDiffSpec, *, open_browser_if_idle: bool) -> dict[str, Any]:
+def _compare_payload_from_spec(
+  spec: core.LocalDiffSpec,
+  *,
+  open_browser_if_idle: bool,
+  explicit: bool = False,
+) -> dict[str, Any]:
   if spec.mode == "file_pair":
     return {
       "mode": "file_pair",
@@ -323,12 +333,14 @@ def _compare_payload_from_spec(spec: core.LocalDiffSpec, *, open_browser_if_idle
       "right_path": spec.right_path,
       "rev": spec.rev,
       "open_browser_if_idle": open_browser_if_idle,
+      "explicit": explicit,
     }
   return {
     "mode": spec.mode,
     "paths": list(spec.paths),
     "rev": spec.rev,
     "open_browser_if_idle": open_browser_if_idle,
+    "explicit": explicit,
   }
 
 
@@ -354,12 +366,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     print(f"Exported standalone static local-diff-san page to {out}", flush=True)
     return 0
 
+  has_explicit_cli = bool(args.paths) or bool(args.head) or (args.rev != core.DEFAULT_REV)
   spec = core.resolve_spec_from_paths(args.paths, rev=args.rev, force_head=args.head)
+  ws_check: dict[str, Any] | None = None
   try:
     ws_check = core.build_diff_workspace(spec)
   except (FileNotFoundError, ValueError) as exc:
-    print(f"Error: {exc}", file=sys.stderr)
-    return 2
+    if has_explicit_cli:
+      print(f"Error: {exc}", file=sys.stderr)
+      return 2
 
   if not args.restart:
     existing = local_helpers.probe_running_server("local-diff-san", default_port=args.port, meta_path="/api/meta")
@@ -368,13 +383,13 @@ def main(argv: Sequence[str] | None = None) -> int:
       supports_paths = bool(meta.get("supports_paths"))
       if supports_paths or len(spec.paths) <= 1:
         url = existing["url"]
-        should_push_spec = bool(args.paths) or bool(ws_check.get("repo_root"))
+        should_push_spec = has_explicit_cli or bool(ws_check and ws_check.get("repo_root"))
         reused_ok = True
         if should_push_spec:
           try:
             local_helpers.post_json(
               url.rstrip("/") + "/api/compare",
-              _compare_payload_from_spec(spec, open_browser_if_idle=not args.no_browser),
+              _compare_payload_from_spec(spec, open_browser_if_idle=not args.no_browser, explicit=has_explicit_cli),
             )
           except Exception:
             reused_ok = False
@@ -384,7 +399,7 @@ def main(argv: Sequence[str] | None = None) -> int:
           print(f"local-diff-san running at {url} (reused existing server, mode={spec.mode})", flush=True)
           return 0
 
-  app = create_app(initial_spec=spec)
+  app = create_app(initial_spec=spec, explicit_spec=has_explicit_cli)
   local_helpers.kill_other_server_instances(
     entry_names=("local-diff-san", "local_diff_san"),
     module_names=("local_diff_san", "local_diff_san.__main__", "local_diff_san.server"),

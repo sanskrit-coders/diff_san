@@ -5188,6 +5188,54 @@ function jumpSandhiDiff(step = 1) {
 }
 
 const LOCAL_CHECKED_UNTIL_STORAGE_KEY = "local_diff_san_checked_until_v1";
+const LOCAL_DIFF_LAST_LOCATION_KEY = "local_diff_san_last_location";
+let _localLocationReady = false;
+
+function loadSavedLocalDiffLocation() {
+  try {
+    const raw = typeof localStorage !== "undefined" ? localStorage.getItem(LOCAL_DIFF_LAST_LOCATION_KEY) : null;
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return (parsed && typeof parsed === "object") ? parsed : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function saveLocalDiffLocation(spec = null, activeId = null) {
+  if (IS_STATIC_HOST || !_localLocationReady) return;
+  const sp = spec || workspaceData?.spec;
+  if (!sp || !sp.mode || sp.mode === "texts") return;
+  try {
+    if (typeof localStorage === "undefined") return;
+    const payload = {
+      mode: sp.mode === "file_pair" ? "file_pair" : "git_head",
+      paths: Array.isArray(sp.paths) ? sp.paths.filter(Boolean) : [],
+      left_path: sp.left_path || "",
+      right_path: sp.right_path || "",
+      rev: sp.rev || "HEAD",
+      active_id: activeId || selectedItemId || workspaceData?.active_item?.id || "",
+    };
+    if (payload.mode === "file_pair" && (!payload.left_path || !payload.right_path)) return;
+    if (payload.mode !== "file_pair" && !payload.paths.length) return;
+    localStorage.setItem(LOCAL_DIFF_LAST_LOCATION_KEY, JSON.stringify(payload));
+  } catch (_) {}
+}
+
+function _sameLocalDiffSpec(saved, serverSpec) {
+  if (!saved || !serverSpec) return false;
+  const savedPair = saved.mode === "file_pair";
+  const srvPair = serverSpec.mode === "file_pair";
+  if (savedPair !== srvPair) return false;
+  if ((saved.rev || "HEAD") !== (serverSpec.rev || "HEAD")) return false;
+  if (savedPair) {
+    return (saved.left_path || "") === (serverSpec.left_path || "")
+      && (saved.right_path || "") === (serverSpec.right_path || "");
+  }
+  const a = Array.isArray(saved.paths) ? saved.paths : [];
+  const b = Array.isArray(serverSpec.paths) ? serverSpec.paths : [];
+  return a.length > 0 && a.length === b.length && a.every((v, i) => v === b[i]);
+}
 
 function getLocalCheckedScopeKey() {
   const it = workspaceData?.active_item;
@@ -5873,6 +5921,7 @@ async function fetchDiff(activeId = null) {
     clearExpandedGaps("local:");
     syncSpecInputs(workspaceData.spec);
     renderWorkspace();
+    saveLocalDiffLocation(workspaceData.spec, selectedItemId);
     setStatus("Ready", 1800);
   } catch (e) {
     showError(e.message);
@@ -5908,10 +5957,12 @@ async function submitCompareSpec() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     }, "Compare failed");
+    if (workspaceData.spec_version != null) loadedSpecVersion = Number(workspaceData.spec_version) || loadedSpecVersion;
     selectedItemId = workspaceData.active_item?.id || null;
     clearExpandedGaps("local:");
     syncSpecInputs(workspaceData.spec);
     renderWorkspace();
+    saveLocalDiffLocation(workspaceData.spec, selectedItemId);
     setStatus("Updated", 1800);
   } catch (e) {
     showError(e.message);
@@ -6018,14 +6069,45 @@ async function init() {
     return;
   }
 
+  let meta = null;
   try {
-    const meta = await apiJson("/api/meta", null, "Failed to load metadata");
+    meta = await apiJson("/api/meta", null, "Failed to load metadata");
     if (meta.spec_version != null) loadedSpecVersion = Number(meta.spec_version) || loadedSpecVersion;
     syncSpecInputs(meta.spec);
   } catch (e) {
     showError(e.message);
   }
-  await fetchDiff();
+  const savedLoc = loadSavedLocalDiffLocation();
+  let restoredFromSaved = false;
+  if (meta && !meta.explicit_spec && savedLoc) {
+    if (!_sameLocalDiffSpec(savedLoc, meta.spec)) {
+      try {
+        const opts = getDiffOptions();
+        const reqPayload = savedLoc.mode === "file_pair"
+          ? { mode: "file_pair", left_path: savedLoc.left_path, right_path: savedLoc.right_path, rev: savedLoc.rev || "HEAD", active_id: savedLoc.active_id || null, ...opts }
+          : { mode: "git_head", paths: savedLoc.paths || [], rev: savedLoc.rev || "HEAD", active_id: savedLoc.active_id || null, ...opts };
+        workspaceData = await apiJson("/api/compare", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(reqPayload),
+        }, "Failed to restore previous location");
+        if (workspaceData.spec_version != null) loadedSpecVersion = Number(workspaceData.spec_version) || loadedSpecVersion;
+        selectedItemId = workspaceData.active_item?.id || null;
+        clearExpandedGaps("local:");
+        syncSpecInputs(workspaceData.spec);
+        renderWorkspace();
+        setStatus("Restored previous location", 1800);
+        restoredFromSaved = true;
+      } catch (_) {}
+    } else if (savedLoc.active_id) {
+      selectedItemId = savedLoc.active_id;
+    }
+  }
+  if (!restoredFromSaved) {
+    await fetchDiff(selectedItemId);
+  }
+  _localLocationReady = true;
+  saveLocalDiffLocation(workspaceData?.spec, selectedItemId);
   if (typeof EventSource === "function") {
     try {
       const evSrc = new EventSource("/api/events");
