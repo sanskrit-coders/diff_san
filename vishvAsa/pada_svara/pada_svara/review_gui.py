@@ -2025,6 +2025,7 @@ _RENDERED_HTML = r"""<!DOCTYPE html>
     align-items: center;
     margin-top: 6px;
   }
+  .vp-accept-all-btn { margin-left: auto; }
   .fb-status { font-size: 11px; color: var(--green); font-weight: 600; }
 
   .commit-file-row {
@@ -3270,7 +3271,6 @@ function renderOneCardHtml(it, idx, pageOffset) {
             <input type="radio" name="dec_${esc(it.item_id)}" value="reject" ${draftDec === 'reject' ? 'checked' : ''} onchange="selectRadio(${idx}, 'reject')" /> Reject <span class="kbd-hint">Alt+2</span>
           </label>
         </div>
-        <button id="vpAcceptAllBtn_${idx}" class="small green vp-accept-all-btn" type="button" title="Accept all pending suggestions in this विश्वास-प्रस्तुतिः block (Alt+Shift+1)" onclick="event.stopPropagation(); acceptAllInVpBlock(${idx});" ${vpBlockPending > 0 ? "" : "disabled"}>✓ Accept All${vpBlockPending > 0 ? ` (${vpBlockPending})` : ""} <span class="kbd-hint" style="background:rgba(255,255,255,0.2); color:#fff; border-color:rgba(255,255,255,0.35);">Alt+Shift+1</span></button>
         <span class="fb-status" id="fbStatus_${esc(it.item_id)}">${unsaved}</span>
       </div>
 
@@ -3285,6 +3285,7 @@ function renderOneCardHtml(it, idx, pageOffset) {
         <button class="primary" onclick="event.stopPropagation(); submitCard(${idx})">Submit <span class="kbd-hint" style="background:rgba(255,255,255,0.2); color:#fff;">Enter</span></button>
         <span style="font-size:11px; color:var(--muted);">Ctrl+Enter = Accept + Submit</span>
         ${(savedDec !== 'pending' || it.existing_feedback) ? `<button class="small" title="Revert to [[OLD|NEW]] and clear feedback" onclick="event.stopPropagation(); resetCard(${idx})">Reset</button>` : ""}
+        <button id="vpAcceptAllBtn_${idx}" class="small green vp-accept-all-btn" type="button" title="Accept all pending suggestions in this विश्वास-प्रस्तुतिः block (Alt+Shift+1)" onclick="event.stopPropagation(); acceptAllInVpBlock(${idx});" ${vpBlockPending > 0 ? "" : "disabled"}>✓ Accept All${vpBlockPending > 0 ? ` (${vpBlockPending})` : ""} <span class="kbd-hint" style="background:rgba(255,255,255,0.2); color:#fff; border-color:rgba(255,255,255,0.35);">Alt+Shift+1</span></button>
       </div>
     </div>
   </div>`;
