@@ -1185,8 +1185,8 @@
       <button id="nextSandhiBtn" class="small" type="button" title="Next sandhi diff (Alt+Shift+↓)" onclick="jumpSandhiDiff(1)">▶</button>
     </span>
     <label title="Editor font size in px — matches VS Code (25) / IntelliJ IDEA (28)">Font: <input id="fontPxInput" type="number" min="14" max="42" value="26" style="width:48px;" onchange="applyEditorFont(this.value, 'local_diff_san_font_px')" /></label>
-    <label style="cursor:pointer;" title="Single pane inline word flow (Alt+S)">
-      <input id="singlePaneChk" type="checkbox" checked onchange="toggleSinglePane(this.checked)" /> <u class="sc-key sc-alt">S</u>ingle
+    <label style="cursor:pointer;" title="Single pane inline word flow">
+      <input id="singlePaneChk" type="checkbox" checked onchange="toggleSinglePane(this.checked)" /> Single
     </label>
     <label style="cursor:pointer;" title="Collapse long runs of unchanged context lines with expandable gaps">
       <input id="collapseContextChk" type="checkbox" checked onchange="renderWorkspace()" /> Fold same
@@ -1209,7 +1209,7 @@
     <strong style="font-size:19px;">local-diff-san — Sanskrit Local &amp; Git Diff Viewer</strong>
     <button id="closeHelpBtn" class="small" type="button" onclick="closeHelpPane()">✕ Close</button>
   </div>
-  <div id="shortcutFooter" style="color:var(--muted); font-size:15px; padding:4px 0;"><strong>Shortcuts:</strong> <strong>Hold Alt/Ctrl</strong> Highlight button shortcut letters • <strong>Shift+Click</strong> / <strong>↑</strong>/<strong>↓</strong> Select line • <strong>Tab</strong> / <strong>Shift+Tab</strong> Step diffs • <strong>Ctrl+Space</strong> Checked until here • <strong>Ctrl+A</strong> Select all commit files • <strong>Click diff box</strong> Copy OLD➤➤NEW • <strong>Right-click</strong> Copy diff • <strong>Ctrl+F</strong> Find (supports ँ) • <strong>Ctrl+G</strong> / <strong>Ctrl+Shift+G</strong> Next/Prev find • <strong>Alt+W</strong> Word/Char diff • <strong>PgUp</strong>/<strong>PgDn</strong> Page &amp; select first line • <strong>Ctrl+PgUp</strong>/<strong>PgDn</strong> Prev/Next file in left pane • <strong>Alt+↑</strong>/<strong>↓</strong> Prev/Next diff line • <strong>Alt+Shift+↑</strong>/<strong>↓</strong> Prev/Next sandhi diff • <strong>Alt+S</strong> Single/2-Pane • <strong>Ctrl+R</strong> Refresh • <strong>j</strong>/<strong>k</strong> Navigate files • <strong>?</strong> About/Shortcuts • <strong>Esc</strong> Close bar/panel</div>
+  <div id="shortcutFooter" style="color:var(--muted); font-size:15px; padding:4px 0;"><strong>Shortcuts:</strong> <strong>Hold Alt/Ctrl</strong> Highlight button shortcut letters • <strong>Shift+Click</strong> / <strong>↑</strong>/<strong>↓</strong> Select line • <strong>Tab</strong> / <strong>Shift+Tab</strong> Step diffs • <strong>Ctrl+Space</strong> Checked until here • <strong>Ctrl+A</strong> Select all commit files • <strong>Click diff box</strong> Copy OLD➤➤NEW • <strong>Right-click</strong> Copy diff • <strong>Ctrl+F</strong> Find (supports ँ) • <strong>Ctrl+G</strong> / <strong>Ctrl+Shift+G</strong> Next/Prev find • <strong>Alt+W</strong> Word/Char diff • <strong>PgUp</strong>/<strong>PgDn</strong> Page &amp; select first line • <strong>Ctrl+PgUp</strong>/<strong>PgDn</strong> Prev/Next file in left pane • <strong>Alt+↑</strong>/<strong>↓</strong> Prev/Next diff line • <strong>Alt+Shift+↑</strong>/<strong>↓</strong> Prev/Next sandhi diff • <strong>Ctrl+R</strong> Refresh • <strong>j</strong>/<strong>k</strong> Navigate files • <strong>?</strong> About/Shortcuts • <strong>Esc</strong> Close bar/panel</div>
   <footer id="aboutFooter" class="about-footer">
     <div>
       <strong>diff_san</strong> (<a href="https://github.com/sanskrit-coders/diff_san" target="_blank" rel="noopener noreferrer">github.com/sanskrit-coders/diff_san</a>) —
@@ -6082,11 +6082,6 @@ document.addEventListener("keydown", (ev) => {
     if (ak === "w" || ac === "KeyW") {
       ev.preventDefault();
       toggleWordGraphemeDiffMode(() => changeDiffOptions());
-      return;
-    }
-    if (ak === "s" || ac === "KeyS") {
-      ev.preventDefault();
-      toggleSinglePane(!isSinglePaneMode());
       return;
     }
     if ((ev.key === "ArrowDown" || ev.key === "ArrowUp") && tag !== "SELECT") {

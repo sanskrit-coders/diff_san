@@ -13,7 +13,7 @@ Diff tools tailored for Sanskrit and Indic scholarship (Devanagari, Vedic accent
 
 Interactive FastAPI web reviewer for GitHub Pull Requests across an entire organization (default `vishvAsa`) or single repository:
 
-- **Default Single-Pane Word Flow** (`Alt+S` toggles 2-pane LHS/RHS) — matches space-separated strings across line breaks cleanly without failing on blank lines or reflowed paragraphs.
+- **Default Single-Pane Word Flow** (toggleable to 2-pane LHS/RHS) — matches space-separated strings across line breaks cleanly without failing on blank lines or reflowed paragraphs.
 - **Character & Vedic Grapheme Modes** — preserves trailing Vedic accent marks (including `U+1CD3` `᳓`) on grapheme clusters, or switches to raw Unicode codepoints.
 - **Unicode Normalization & Punctuation Filtering** — optional `NFC`/`NFD`/`NFKC` normalization and `Ignore punct` (`।`, `॥`, ASCII/Indic punctuation), inspired by [`bhashika-org-in/wordiff`](https://github.com/bhashika-org-in/wordiff).
 - **Custom Theme Settings** — `⚙ Settings` color pickers (persisted across `pull_requests_san` and `local-diff-san`), lighter pastel deletion highlights, yellowish additions, and `Tiro Devanagari Sanskrit` Devanagari font sizing.
@@ -44,7 +44,7 @@ pull_requests_san --export-static docs/pull_requests/index.html
 
 ### [`local_diff/`](local_diff/README.md) (`local-diff-san` on PyPI)
 
-Local file and Git `HEAD` diff viewer built on [`pull_requests_san`](pull_requests/README.md) for side-by-side (`Alt+S`) and default single-pane word-flow Sanskrit diffing:
+Local file and Git `HEAD` diff viewer built on [`pull_requests_san`](pull_requests/README.md) for side-by-side and default single-pane word-flow Sanskrit diffing:
 
 - **Compare a local file or repo against Git `HEAD`** (or `--rev HEAD~1`, branch, or commit), discovering modified, deleted, and untracked files cleanly.
 - **Compare two local files directly** with intra-word character highlights, expandable collapsed context lines, Vedic grapheme (`\X`) & codepoint modes, normalization/`Ignore punct`, custom color settings, GoldenDict lookup, and click-to-jump IntelliJ IDEA support.

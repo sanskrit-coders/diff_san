@@ -102,6 +102,25 @@ class _FileAcceptRequest(BaseModel):
   sync_prefills: bool = True
 
 
+class _AcceptAllRequest(BaseModel):
+  file_filter: str = ""
+  git_filter: str = "all"
+  status_filter: str = "pending"
+  kind_filter: str = "all"
+  search: str = ""
+  sync_prefills: bool = True
+
+
+class _RestoreDecisionEntry(BaseModel):
+  item_id: str
+  decision: str
+
+
+class _RestoreDecisionsRequest(BaseModel):
+  states: list[_RestoreDecisionEntry]
+  sync_prefills: bool = True
+
+
 class _FileMarkRequest(BaseModel):
   file_path: str | None = None
   file_paths: list[str] | None = None
@@ -477,6 +496,84 @@ def create_app(
       threading.Thread(target=_launch_browser, args=(open_url,), daemon=True).start()
     return payload
 
+  def _filter_items(
+    *,
+    file_filter: str = "",
+    git_filter: str = "all",
+    status_filter: str = "all",
+    kind_filter: str = "all",
+    search: str = "",
+  ) -> list[review.ReviewItem]:
+    if store.scan_data is None:
+      return []
+    decisions = store.state["decisions"]
+    fstat = store.scan_data["file_statuses"]
+    q = search.strip().lower()
+    matched: list[review.ReviewItem] = []
+    for it in store.scan_data["items"]:
+      if file_filter and file_filter != it.display_file and file_filter not in it.relevant_files and file_filter not in it.host_files:
+        continue
+      if kind_filter != "all" and it.kind != kind_filter:
+        continue
+      dec = decisions.get(it.item_id, "pending")
+      if status_filter == "has_feedback":
+        if not it.existing_feedback:
+          continue
+      elif status_filter == "pending":
+        if dec != "pending" or it.existing_feedback:
+          continue
+      elif status_filter != "all" and dec != status_filter:
+        continue
+      if git_filter != "all":
+        any_dirty = any(fstat.get(rf, "clean") != "clean" for rf in it.relevant_files)
+        if git_filter == "dirty" and not any_dirty:
+          continue
+        if git_filter == "clean" and any_dirty:
+          continue
+      if q:
+        hay = "\n".join([
+          it.rel_path,
+          it.vp_file or "",
+          it.pp_file or "",
+          *it.host_files,
+          it.vp_raw_body,
+          it.pp_line_core,
+          it.vp_sug_old,
+          it.vp_sug_new,
+          it.existing_feedback,
+        ]).lower()
+        if q not in hay:
+          continue
+      matched.append(it)
+    return matched
+
+  def _apply_decisions_batch(
+    target_pairs: Sequence[tuple[review.ReviewItem, str]],
+    *,
+    sync_prefills: bool = True,
+  ) -> tuple[int, list[dict[str, str]]]:
+    assert store.scan_data is not None
+    touched = 0
+    previous_states: list[dict[str, str]] = []
+    for it, dec in target_pairs:
+      prev_dec = store.state["decisions"].get(it.item_id, "pending")
+      previous_states.append({"item_id": it.item_id, "decision": prev_dec})
+      review.apply_vp_decision_for_item(
+        it,
+        dec,
+        sibling_items=store.scan_data["items"],
+        sync_prefills=sync_prefills,
+        hugo_base_dir=store.scan_data["hugo_base_dir"],
+        scan_dir=store.scan_data["dir_path"],
+      )
+      store.state["decisions"][it.item_id] = dec
+      for rf in it.relevant_files:
+        store.state["file_overrides"].pop(rf, None)
+      touched += 1
+    store.refresh_git_statuses()
+    review.save_review_state(store.scan_data["dir_path"], store.state, cache_dir=store.cache_dir)
+    return touched, previous_states
+
   @app.get("/api/items")
   def api_items(
     page: int = Query(1, ge=1),
@@ -491,48 +588,18 @@ def create_app(
     with store.lock:
       summary = store.summary_payload()
       if store.scan_data is None:
-        return {"summary": summary, "filtered_total": 0, "page": 1, "total_pages": 1, "items": []}
+        return {"summary": summary, "filtered_total": 0, "accept_candidates": 0, "page": 1, "total_pages": 1, "items": []}
 
       decisions = store.state["decisions"]
       fstat = store.scan_data["file_statuses"]
-      q = search.strip().lower()
-      matched: list[review.ReviewItem] = []
-
-      for it in store.scan_data["items"]:
-        if file_filter and file_filter != it.display_file and file_filter not in it.relevant_files and file_filter not in it.host_files:
-          continue
-        if kind_filter != "all" and it.kind != kind_filter:
-          continue
-        dec = decisions.get(it.item_id, "pending")
-        if status_filter == "has_feedback":
-          if not it.existing_feedback:
-            continue
-        elif status_filter == "pending":
-          if dec != "pending" or it.existing_feedback:
-            continue
-        elif status_filter != "all" and dec != status_filter:
-          continue
-        if git_filter != "all":
-          any_dirty = any(fstat.get(rf, "clean") != "clean" for rf in it.relevant_files)
-          if git_filter == "dirty" and not any_dirty:
-            continue
-          if git_filter == "clean" and any_dirty:
-            continue
-        if q:
-          hay = "\n".join([
-            it.rel_path,
-            it.vp_file or "",
-            it.pp_file or "",
-            *it.host_files,
-            it.vp_raw_body,
-            it.pp_line_core,
-            it.vp_sug_old,
-            it.vp_sug_new,
-            it.existing_feedback,
-          ]).lower()
-          if q not in hay:
-            continue
-        matched.append(it)
+      matched = _filter_items(
+        file_filter=file_filter,
+        git_filter=git_filter,
+        status_filter=status_filter,
+        kind_filter=kind_filter,
+        search=search,
+      )
+      accept_candidates = sum(1 for it in matched if decisions.get(it.item_id, "pending") != "accept")
 
       total = len(matched)
       total_pages = max(1, (total + page_size - 1) // page_size)
@@ -552,6 +619,7 @@ def create_app(
       return {
         "summary": summary,
         "filtered_total": total,
+        "accept_candidates": accept_candidates,
         "page": clamped_page,
         "page_size": page_size,
         "total_pages": total_pages,
@@ -635,27 +703,50 @@ def create_app(
     with store.lock:
       if store.scan_data is None:
         raise HTTPException(status_code=400, detail="No directory loaded")
-      touched = 0
-      previous_states: list[dict[str, str]] = []
-      for it in store.scan_data["items"]:
-        if norm_f == it.display_file or norm_f in it.relevant_files:
-          prev_dec = store.state["decisions"].get(it.item_id, "pending")
-          previous_states.append({"item_id": it.item_id, "decision": prev_dec})
-          review.apply_vp_decision_for_item(
-            it,
-            req.decision,
-            sibling_items=store.scan_data["items"],
-            sync_prefills=req.sync_prefills,
-            hugo_base_dir=store.scan_data["hugo_base_dir"],
-            scan_dir=store.scan_data["dir_path"],
-          )
-          store.state["decisions"][it.item_id] = req.decision
-          for rf in it.relevant_files:
-            store.state["file_overrides"].pop(rf, None)
-          touched += 1
-      store.refresh_git_statuses()
-      review.save_review_state(store.scan_data["dir_path"], store.state, cache_dir=store.cache_dir)
+      targets = [
+        (it, req.decision)
+        for it in store.scan_data["items"]
+        if norm_f == it.display_file or norm_f in it.relevant_files
+      ]
+      touched, previous_states = _apply_decisions_batch(targets, sync_prefills=req.sync_prefills)
       return {"touched": touched, "previous_states": previous_states, "summary": store.summary_payload()}
+
+  @app.post("/api/accept_all")
+  def api_accept_all(req: _AcceptAllRequest) -> dict[str, Any]:
+    with store.lock:
+      if store.scan_data is None:
+        raise HTTPException(status_code=400, detail="No directory loaded")
+      decisions = store.state["decisions"]
+      matched = _filter_items(
+        file_filter=req.file_filter,
+        git_filter=req.git_filter,
+        status_filter=req.status_filter,
+        kind_filter=req.kind_filter,
+        search=req.search,
+      )
+      targets = [
+        (it, "accept")
+        for it in matched
+        if decisions.get(it.item_id, "pending") != "accept"
+      ]
+      touched, previous_states = _apply_decisions_batch(targets, sync_prefills=req.sync_prefills)
+      return {"touched": touched, "previous_states": previous_states, "summary": store.summary_payload()}
+
+  @app.post("/api/restore_decisions")
+  def api_restore_decisions(req: _RestoreDecisionsRequest) -> dict[str, Any]:
+    for st in req.states:
+      if st.decision not in ("pending", "accept", "reject"):
+        raise HTTPException(status_code=400, detail=f"Invalid decision: {st.decision}")
+    with store.lock:
+      if store.scan_data is None:
+        raise HTTPException(status_code=400, detail="No directory loaded")
+      targets = [
+        (store.item_by_id[st.item_id], st.decision)
+        for st in req.states
+        if st.item_id in store.item_by_id
+      ]
+      touched, _ = _apply_decisions_batch(targets, sync_prefills=req.sync_prefills)
+      return {"touched": touched, "summary": store.summary_payload()}
 
   @app.post("/api/file_mark")
   def api_file_mark(req: _FileMarkRequest) -> dict[str, Any]:
@@ -1273,7 +1364,8 @@ _RENDERED_HTML = r"""<!DOCTYPE html>
   button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
   button.primary:hover { background: #70360d; }
   button.green { background: var(--green); color: #fff; border-color: var(--green); }
-  button.green:hover { background: #11502c; }
+  button.green:hover:not(:disabled) { background: #11502c; }
+  button:disabled { opacity: 0.5; cursor: default; }
   button.small { padding: 3px 8px; font-size: 12px; }
   header button { padding: 3px 7px; font-size: 12px; border-radius: 5px; white-space: nowrap; }
   header button.small { padding: 2px 6px; font-size: 11.5px; }
@@ -2022,7 +2114,7 @@ _RENDERED_HTML = r"""<!DOCTYPE html>
     <strong style="font-size:15px;">Vedic Accent Fix Reviewer (pada_svara)</strong>
     <button id="closeHelpBtn" class="small" type="button" onclick="closeHelpPane()">✕ Close</button>
   </div>
-  <div id="shortcutFooter" style="color:var(--muted); font-size:12px;"><strong>Shortcuts:</strong> <strong>Hold Alt/Ctrl</strong> Highlight button shortcut letters • <strong>Alt+U</strong> Pending • <strong>Alt+A</strong> Accepted • <strong>Alt+R</strong> Rejected • <strong>Alt+W</strong> With !! • <strong>Alt+L</strong>/<strong>0</strong> All • <strong>Alt+1</strong> Accept • <strong>Alt+2</strong> Reject • <strong>Alt+3</strong> Feedback • <strong>Enter</strong> Submit • <strong>Ctrl+Enter</strong> Accept+Submit • <strong>Ctrl+R</strong> Rescan • <strong>Ctrl+Z</strong> Undo • <strong>Ctrl+A</strong> Select all commit files • <strong>j</strong>/<strong>k</strong>/<strong>↑</strong>/<strong>↓</strong> navigate • <strong>←</strong>/<strong>→</strong> Collapse/Expand • <strong>Shift+PgUp</strong>/<strong>PgDn</strong> Prev/Next file group • <strong>Ctrl+PgUp</strong>/<strong>PgDn</strong> Prev/Next file • <strong>?</strong> About/Shortcuts • <strong>Esc</strong> Close help</div>
+  <div id="shortcutFooter" style="color:var(--muted); font-size:12px;"><strong>Shortcuts:</strong> <strong>Hold Alt/Ctrl</strong> Highlight button shortcut letters • <strong>Alt+U</strong> Pending • <strong>Alt+A</strong> Accepted • <strong>Alt+R</strong> Rejected • <strong>Alt+W</strong> With !! • <strong>Alt+L</strong>/<strong>0</strong> All • <strong>Alt+1</strong> Accept • <strong>Alt+2</strong> Reject • <strong>Alt+3</strong> Feedback • <strong>Enter</strong> Submit • <strong>Ctrl+Enter</strong> Accept+Submit • <strong>Ctrl+1</strong> Accept all matching • <strong>Ctrl+R</strong> Rescan • <strong>Ctrl+Z</strong> Undo • <strong>Ctrl+A</strong> Select all commit files • <strong>j</strong>/<strong>k</strong>/<strong>↑</strong>/<strong>↓</strong> navigate • <strong>←</strong>/<strong>→</strong> Collapse/Expand • <strong>Shift+PgUp</strong>/<strong>PgDn</strong> Prev/Next file group • <strong>Ctrl+PgUp</strong>/<strong>PgDn</strong> Prev/Next file • <strong>?</strong> About/Shortcuts • <strong>Esc</strong> Close help</div>
   <div id="aboutFooter" style="color:var(--muted); font-size:12px; border-top:1px solid var(--border); padding-top:8px;">
     <div><strong>pada_svara</strong> (<a href="https://github.com/sanskrit-coders/diff_san/tree/master/vishvAsa/pada_svara" target="_blank" rel="noopener noreferrer">github.com/sanskrit-coders/diff_san</a>) — FastAPI review GUI and scanner for Vedic <code>पद-पाठः</code> and <code>विश्वास-प्रस्तुतिः</code> accent fix suggestions with scoped <code>git commit --only</code> support.</div>
   </div>
@@ -2041,6 +2133,7 @@ _RENDERED_HTML = r"""<!DOCTYPE html>
     <div class="pager">
       <div id="pageInfo" style="color:var(--muted); font-size:12px;">Enter a directory above and click Scan.</div>
       <div class="row">
+        <button id="acceptAllBtn" class="small green" type="button" title="Accept all matching suggestions (Ctrl+1)" onclick="acceptAllMatching()" disabled>✓ Accept All <span class="kbd-hint" style="background:rgba(255,255,255,0.2); color:#fff; border-color:rgba(255,255,255,0.35);">Ctrl+1</span></button>
         <button class="small" onclick="changePage(-1)">← Prev</button>
         <span id="pageLabel" style="font-size:12px;">1 / 1</span>
         <button class="small" onclick="changePage(1)">Next →</button>
@@ -3089,6 +3182,14 @@ function renderCards(data) {
     `Showing ${data.filtered_total ? ((currentPage - 1) * data.page_size + 1) : 0}–${Math.min(data.filtered_total, currentPage * data.page_size)} of ${data.filtered_total} matching suggestions`;
   document.getElementById("pageLabel").textContent = `${currentPage} / ${totalPages}`;
   document.getElementById("pageLabelBottom").textContent = `${currentPage} / ${totalPages}`;
+  const acceptAllBtn = typeof document !== "undefined" ? document.getElementById("acceptAllBtn") : null;
+  if (acceptAllBtn) {
+    const candCount = data.accept_candidates !== undefined
+      ? Number(data.accept_candidates)
+      : currentItems.filter(it => (it.decision || "pending") !== "accept").length;
+    acceptAllBtn.disabled = candCount <= 0;
+    acceptAllBtn.innerHTML = `✓ Accept All${candCount > 0 ? ` (${candCount})` : ""} <span class="kbd-hint" style="background:rgba(255,255,255,0.2); color:#fff; border-color:rgba(255,255,255,0.35);">Ctrl+1</span>`;
+  }
 
   const container = document.getElementById("cardsContainer");
   if (!currentItems.length) {
@@ -3286,6 +3387,38 @@ async function resetCard(idx) {
   await submitCard(idx, false);
 }
 
+async function acceptAllMatching() {
+  await _withRecordingStatus(async () => {
+    const syncPrefills = document.getElementById("syncPrefillsChk").checked;
+    const resp = await fetch("/api/accept_all", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        file_filter: selectedFile,
+        git_filter: document.getElementById("gitFilter").value,
+        status_filter: document.getElementById("statusFilter").value,
+        kind_filter: document.getElementById("kindFilter").value,
+        search: document.getElementById("searchInput").value,
+        sync_prefills: syncPrefills,
+      }),
+    });
+    const data = await resp.json();
+    if (!resp.ok) return alert(data.detail || "Accept all failed");
+    const changed = (data.previous_states || []).filter(s => s.decision !== "accept");
+    if (changed.length) {
+      undoStack.push({
+        type: "batch_decisions",
+        prevStates: changed,
+        syncPrefills,
+        label: `Accept all (${changed.length})`,
+      });
+      updateUndoButton();
+    }
+    await loadItems(1);
+    flashStatus(changed.length ? `Accepted ${changed.length} suggestion(s)` : "No matching unaccepted suggestions");
+  });
+}
+
 async function acceptAllInFile(fp) {
   await _withRecordingStatus(async () => {
     const syncPrefills = document.getElementById("syncPrefillsChk").checked;
@@ -3348,21 +3481,20 @@ async function undoLastAction() {
     if (ok) flashStatus(`Undone: ${snap.label}`);
   } else if (snap.type === "batch_decisions") {
     const ok = await _withRecordingStatus(async () => {
-      for (const prev of (snap.prevStates || [])) {
-        const resp = await fetch("/api/decision", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            item_id: prev.item_id,
-            decision: prev.decision,
-            sync_prefills: snap.syncPrefills ?? syncPrefills,
-          }),
-        });
-        if (!resp.ok) {
-          const data = await resp.json().catch(() => ({}));
-          alert(data.detail || "Batch undo failed");
-          return false;
-        }
+      const resp = await fetch("/api/restore_decisions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          states: (snap.prevStates || []).map(p => ({ item_id: p.item_id, decision: p.decision })),
+          sync_prefills: snap.syncPrefills ?? syncPrefills,
+        }),
+      });
+      if (!resp.ok) {
+        const data = await resp.json().catch(() => ({}));
+        undoStack.push(snap);
+        updateUndoButton();
+        alert(data.detail || "Batch undo failed");
+        return false;
       }
       await loadItems(currentPage);
       return true;
@@ -3709,6 +3841,18 @@ document.addEventListener("keydown", (ev) => {
     if (!_isTextEditingTarget(target)) {
       ev.preventDefault();
       selectAllCommitFiles();
+      return;
+    }
+  }
+
+  // Ctrl+1 accepts all matching suggestions across current filters (outside text fields)
+  if ((ev.key === "1" || ev.code === "Digit1") && ev.ctrlKey && !ev.altKey && !ev.metaKey && !ev.shiftKey) {
+    if (!_isTextEditingTarget(target)) {
+      ev.preventDefault();
+      const acceptBtn = typeof document !== "undefined" ? document.getElementById("acceptAllBtn") : null;
+      if (!acceptBtn || !acceptBtn.disabled) {
+        acceptAllMatching();
+      }
       return;
     }
   }

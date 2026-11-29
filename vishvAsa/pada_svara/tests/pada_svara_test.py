@@ -449,6 +449,54 @@ def test_vp_only_feedback_fallback_and_scoped_git_commit_via_fastapi(tmp_path: P
   assert _git(repo, "diff", "--cached", "--name-only").strip() == "content/unrelated_staged.md"
 
 
+def test_accept_all_filtered_and_batch_restore_via_fastapi(tmp_path: Path):
+  from fastapi.testclient import TestClient
+  from pada_svara import review_gui
+
+  repo = tmp_path / "vedAH_yajuH"
+  static_dir = repo / "static" / "ek"
+  vp_dir = static_dir / "vishvAsa-prastutiH"
+  vp_dir.mkdir(parents=True)
+  f_one = vp_dir / "01.md"
+  f_one.write_text(
+    "**[[अमूम्|अमू᳓म्]]** **[[तत्|त᳓त्]]** +++(पा॰ 1.1.1!!)+++\n",
+    encoding="utf-8",
+  )
+  f_two = vp_dir / "02.md"
+  f_two.write_text("**[[देवा|देवाः᳓]]**\n", encoding="utf-8")
+
+  app = review_gui.create_app(initial_dir=str(static_dir), cache_dir=str(tmp_path / "cache"))
+  client = TestClient(app)
+  pend = client.get("/api/items", params={"status_filter": "pending", "file_filter": str(f_one)}).json()
+  assert pend["filtered_total"] == 1 and pend["accept_candidates"] == 1
+
+  # Accept all matching pending items in f_one only (does not touch With !! item or f_two)
+  res = client.post(
+    "/api/accept_all",
+    json={"file_filter": str(f_one), "status_filter": "pending", "sync_prefills": False},
+  )
+  assert res.status_code == 200
+  body = res.json()
+  assert body["touched"] == 1
+  assert len(body["previous_states"]) == 1 and body["previous_states"][0]["decision"] == "pending"
+  one_after = f_one.read_text(encoding="utf-8")
+  assert "अमू᳓म्" in one_after and "[[अमूम्|अमू᳓म्]]" not in one_after
+  assert "[[तत्|त᳓त्]]" in one_after
+  assert "[[देवा|देवाः᳓]]" in f_two.read_text(encoding="utf-8")
+
+  pend_after = client.get("/api/items", params={"status_filter": "pending", "file_filter": str(f_one)}).json()
+  assert pend_after["filtered_total"] == 0 and pend_after["accept_candidates"] == 0
+
+  # Restore batch undo via /api/restore_decisions
+  undo_res = client.post(
+    "/api/restore_decisions",
+    json={"states": body["previous_states"], "sync_prefills": False},
+  )
+  assert undo_res.status_code == 200
+  assert undo_res.json()["touched"] == 1
+  assert "[[अमूम्|अमू᳓म्]]" in f_one.read_text(encoding="utf-8")
+
+
 def test_submit_accept_reject_only_alters_prastuti_and_handles_siblings(tmp_path: Path):
   site = tmp_path / "vedAH_yajuH"
   static_vp = site / "static" / "ek" / "vishvAsa-prastutiH"
@@ -918,6 +966,32 @@ def test_review_gui_embedded_js_syntax(tmp_path: Path):
     "  await commitMarked(true);\n"
     "  const pushCall = fetchedCalls.slice(beforePush).find(c => c.url === '/api/commit');\n"
     "  if (!pushCall || !pushCall.body.includes('\"push\":true')) throw new Error('commitMarked(true) did not pass push=true: ' + JSON.stringify(pushCall));\n"
+    "  // Ctrl+1 Accept All respects filtered view, ignores text inputs, and Ctrl+Z restores batch\n"
+    "  currentItems = [Object.assign({}, data.items[0], { decision: 'pending' })];\n"
+    "  elems['acceptAllBtn'] = Object.assign(makeEl('acceptAllBtn'), { disabled: false });\n"
+    "  renderCards({ filtered_total: 2, accept_candidates: 2, page_size: 25 });\n"
+    "  if (elems['acceptAllBtn'].disabled || !elems['acceptAllBtn'].innerHTML.includes('(2)')) throw new Error('acceptAllBtn not enabled with count (2)');\n"
+    "  const beforeTextCtrl1 = fetchedCalls.length;\n"
+    "  listeners['keydown']({ key: '1', code: 'Digit1', ctrlKey: true, altKey: false, metaKey: false, shiftKey: false, target: { tagName: 'INPUT', type: 'text', id: 'searchInput' }, preventDefault(){}, stopPropagation(){} });\n"
+    "  if (fetchedCalls.slice(beforeTextCtrl1).some(c => c.url === '/api/accept_all')) throw new Error('Ctrl+1 inside text input must not trigger acceptAllMatching');\n"
+    "  const prevFetchForAcceptAll = global.fetch;\n"
+    "  global.fetch = async (url, opts) => {\n"
+    "    fetchedCalls.push({ url, body: opts?.body || '' });\n"
+    "    if (url === '/api/accept_all') return { ok: true, json: async () => ({ touched: 2, previous_states: [{ item_id: 'abc123', decision: 'pending' }], summary: latestSummary }) };\n"
+    "    if (url === '/api/restore_decisions') return { ok: true, json: async () => ({ touched: 1, summary: latestSummary }) };\n"
+    "    return { ok: true, json: async () => ({ total_items: 0, counts: { pending: 0, accept: 2, reject: 0, with_feedback: 0 }, files: [], marked_files: [], items: [], filtered_total: 0, accept_candidates: 0, page: 1, total_pages: 1, page_size: 25, summary: { total_items: 2, counts: { pending: 0, accept: 2, reject: 0, with_feedback: 0 }, files: [], marked_files: [] } }) };\n"
+    "  };\n"
+    "  const beforeCtrl1 = fetchedCalls.length;\n"
+    "  listeners['keydown']({ key: '1', code: 'Digit1', ctrlKey: true, altKey: false, metaKey: false, shiftKey: false, target: { tagName: 'BODY' }, preventDefault(){}, stopPropagation(){} });\n"
+    "  await new Promise(r => setTimeout(r, 20));\n"
+    "  const accAllCall = fetchedCalls.slice(beforeCtrl1).find(c => c.url === '/api/accept_all');\n"
+    "  if (!accAllCall || !accAllCall.body.includes('\"status_filter\":\"pending\"')) throw new Error('Ctrl+1 did not call /api/accept_all with active filter: ' + JSON.stringify(accAllCall));\n"
+    "  const beforeBatchUndo = fetchedCalls.length;\n"
+    "  listeners['keydown']({ key: 'z', code: 'KeyZ', ctrlKey: true, altKey: false, metaKey: false, shiftKey: false, target: { tagName: 'BODY' }, preventDefault(){}, stopPropagation(){} });\n"
+    "  await new Promise(r => setTimeout(r, 20));\n"
+    "  const restoreCall = fetchedCalls.slice(beforeBatchUndo).find(c => c.url === '/api/restore_decisions');\n"
+    "  global.fetch = prevFetchForAcceptAll;\n"
+    "  if (!restoreCall || !restoreCall.body.includes('abc123')) throw new Error('Ctrl+Z after Ctrl+1 did not call /api/restore_decisions: ' + JSON.stringify(restoreCall));\n"
     "})().catch(err => { console.error(err); process.exit(1); });\n"
     )
     assert ".sutra-link {" in review_gui._RENDERED_HTML
@@ -947,7 +1021,8 @@ def test_review_gui_embedded_js_syntax(tmp_path: Path):
     assert "font-size: var(--dev-font-size);" in review_gui._RENDERED_HTML.split(".collapse-correction {")[1].split("}")[0]
     assert "background: var(--accent-soft);" in review_gui._RENDERED_HTML
     shortcut_line = review_gui._RENDERED_HTML.split('id="shortcutFooter"')[1].split('</div>')[0]
-    assert "<strong>Alt+U</strong>" in shortcut_line and "<strong>Ctrl+R</strong>" in shortcut_line and "<strong>Ctrl+A</strong>" in shortcut_line
+    assert "<strong>Alt+U</strong>" in shortcut_line and "<strong>Ctrl+R</strong>" in shortcut_line and "<strong>Ctrl+A</strong>" in shortcut_line and "<strong>Ctrl+1</strong>" in shortcut_line
+    assert 'id="acceptAllBtn"' in review_gui._RENDERED_HTML
     assert 'Select <u class="sc-key sc-ctrl">A</u>ll' in review_gui._RENDERED_HTML
     assert "#shortcutFooter strong" in review_gui._RENDERED_HTML
     assert "main::-webkit-scrollbar" in review_gui._RENDERED_HTML and ".pane-scroll::-webkit-scrollbar" in review_gui._RENDERED_HTML and "aside.commit-pane::-webkit-scrollbar" in review_gui._RENDERED_HTML and "scrollbar-gutter: stable" in review_gui._RENDERED_HTML

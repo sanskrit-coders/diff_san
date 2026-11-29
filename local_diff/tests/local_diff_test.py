@@ -487,7 +487,10 @@ def test_local_diff_frontend_js_renders_settings_and_diff(tmp_path: Path):
     "  listeners['keydown']({ key: 'Escape', altKey: false, ctrlKey: false, metaKey: false, shiftKey: false, target: { tagName: 'BODY' }, preventDefault(){} });\n"
     "  if (isHelpPaneOpen()) throw new Error('Escape did not close helpPane');\n"
     "  listeners['keydown']({ key: 's', code: 'KeyS', altKey: true, ctrlKey: false, metaKey: false, shiftKey: false, target: { tagName: 'BODY' }, preventDefault(){} });\n"
-    "  if (!elems['diffContainer'].innerHTML.includes('lhs-cell')) throw new Error('Alt+S failed to switch to 2-pane mode');\n"
+    "  if (elems['diffContainer'].innerHTML.includes('lhs-cell')) throw new Error('Alt+S unexpectedly toggled 2-pane mode');\n"
+    "  toggleSinglePane(false);\n"
+    "  if (!elems['diffContainer'].innerHTML.includes('lhs-cell')) throw new Error('toggleSinglePane(false) failed to switch to 2-pane mode');\n"
+    "  toggleSinglePane(true);\n"
     "  toggleSettingsPane(true);\n"
     "  setDiffColor('--red-char', '#fff2f2');\n"
     "  if (cssProps['--red-char'] !== '#fff2f2' || !lsStore[DIFF_COLOR_STORAGE_KEY].includes('#fff2f2')) throw new Error('Color picker failed');\n"
@@ -829,11 +832,12 @@ def test_pure_js_diff_engine_parity_and_static_export_with_gap_expand(tmp_path: 
   )
   assert '--dev: "Tiro Devanagari Sanskrit", "Adishila SanVedic", "Noto Sans Devanagari", "Annapurna SIL", serif;' in static_html
   assert '<u class="sc-key sc-ctrl">R</u>efresh' in static_html
-  assert '<u class="sc-key sc-alt">S</u>ingle' in static_html
+  assert '(Alt+S)' not in static_html and '<u class="sc-key sc-alt">S</u>ingle' not in static_html
+  assert "ak === 's'" not in static_html and 'ak === "s"' not in static_html
   assert '<u class="sc-key sc-ctrl">F</u>ind' in static_html
   assert 'Select <u class="sc-key sc-ctrl">A</u>ll' in static_html
   shortcut_line = static_html.split('id="shortcutFooter"')[1].split('</div>')[0]
-  assert "<strong>Ctrl+F</strong>" in shortcut_line and "<strong>Alt+S</strong>" in shortcut_line and "<strong>Ctrl+A</strong>" in shortcut_line
+  assert "<strong>Ctrl+F</strong>" in shortcut_line and "<strong>Ctrl+A</strong>" in shortcut_line and "Single/2-Pane" not in shortcut_line and "Alt+S<" not in shortcut_line
   assert "#shortcutFooter strong" in static_html
   assert "main::-webkit-scrollbar" in static_html and ".scroll-list::-webkit-scrollbar" in static_html and "scrollbar-gutter: stable" in static_html
   s_js = tmp_path / "static_test.js"
