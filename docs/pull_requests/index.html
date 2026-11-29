@@ -1251,7 +1251,7 @@
       <button id="nextCommentBtn" class="small" type="button" title="Next PR comment (Ctrl+D; Alt+D for unresolved)" onclick="cyclePrComments(1)">▶</button>
     </span>
     <label title="Editor font size in px — matches VS Code (25) / IntelliJ IDEA (28)">Font: <input id="fontPxInput" type="number" min="14" max="42" value="26" style="width:48px;" onchange="applyEditorFont(this.value)" /></label>
-    <label style="cursor:pointer;" title="Single pane inline word flow without line matching (Alt+S)">
+    <label style="cursor:pointer;" title="Single pane inline word flow without line matching (Alt+S when no comment is selected)">
       <input id="singlePaneChk" type="checkbox" checked onchange="toggleSinglePane(this.checked)" /> <u class="sc-key sc-alt">S</u>ingle
     </label>
     <label style="cursor:pointer;" title="Show changed lines only">
@@ -1279,7 +1279,7 @@
     <strong style="font-size:19px;">GitHub PR Character-Level Reviewer (diff_san)</strong>
     <button id="closeHelpBtn" class="small" type="button" onclick="closeHelpPane()">✕ Close</button>
   </div>
-  <div id="shortcutFooter" style="color:var(--muted); font-size:15px; padding:4px 0;"><strong>Shortcuts:</strong> <strong>Hold Alt/Ctrl</strong> Highlight button shortcut letters • <strong>Shift+Click</strong> / <strong>↑</strong>/<strong>↓</strong> Select line • <strong>Tab</strong> / <strong>Shift+Tab</strong> Step diffs • <strong>Ctrl+Space</strong> Checked until here • <strong>Click diff box</strong> Copy OLD➤➤NEW • <strong>Right-click</strong> Copy diff / PR line link • <strong>Ctrl+F</strong> Find (supports ँ) • <strong>Ctrl+G</strong> / <strong>Ctrl+Shift+G</strong> Next/Prev find • <strong>Ctrl+D</strong> / <strong>Ctrl+Shift+D</strong> Next/Prev comment • <strong>Alt+D</strong> / <strong>Alt+Shift+D</strong> Next/Prev unresolved • <strong>←</strong>/<strong>→</strong> Collapse/Expand resolved comment • <strong>Alt+R</strong> Reply selected comment • <strong>Alt+V</strong> Resolve/Unresolve selected comment • <strong>Alt+W</strong> Word/Char diff • <strong>PgUp</strong>/<strong>PgDn</strong> Page &amp; select first line • <strong>Shift+PgUp</strong>/<strong>PgDn</strong> Prev/Next file card in main pane • <strong>Ctrl+PgUp</strong>/<strong>PgDn</strong> Prev/Next left-pane PR or file • <strong>Alt+↑</strong>/<strong>↓</strong> Prev/Next diff line • <strong>Alt+Shift+↑</strong>/<strong>↓</strong> Prev/Next sandhi diff • <strong>Ctrl+Enter</strong> Comment selected line / Submit • <strong>Ctrl+Click</strong> Insert comment • <strong>Shift+Enter</strong> Multiline reply • <strong>Alt+S</strong> Single/2-Pane • <strong>Alt+O</strong> Open • <strong>Alt+C</strong> Pend+Comm • <strong>Alt+M</strong> Merged • <strong>Alt+L</strong>/<strong>0</strong> All • <strong>Alt+B</strong> Browser • <strong>Alt+Shift+M</strong> Merge • <strong>Alt+Shift+C</strong> Close/Reopen • <strong>Alt+1</strong> Approve • <strong>Alt+2</strong> Request Changes • <strong>Alt+3</strong> Feedback • <strong>Ctrl+R</strong> Refresh • <strong>j</strong>/<strong>k</strong> navigate files • <strong>[</strong>/<strong>]</strong> Prev/Next PR • <strong>?</strong> About/Shortcuts • <strong>Esc</strong> Close panel/bar/composer</div>
+  <div id="shortcutFooter" style="color:var(--muted); font-size:15px; padding:4px 0;"><strong>Shortcuts:</strong> <strong>Hold Alt/Ctrl</strong> Highlight button shortcut letters • <strong>Shift+Click</strong> / <strong>↑</strong>/<strong>↓</strong> Select line • <strong>Tab</strong> / <strong>Shift+Tab</strong> Step diffs • <strong>Ctrl+Space</strong> Checked until here • <strong>Click diff box</strong> Copy OLD➤➤NEW • <strong>Right-click</strong> Copy diff / PR line link • <strong>Ctrl+F</strong> Find (supports ँ) • <strong>Ctrl+G</strong> / <strong>Ctrl+Shift+G</strong> Next/Prev find • <strong>Ctrl+D</strong> / <strong>Ctrl+Shift+D</strong> Next/Prev comment • <strong>Alt+D</strong> / <strong>Alt+Shift+D</strong> Next/Prev unresolved • <strong>←</strong>/<strong>→</strong> Collapse/Expand resolved comment • <strong>Alt+S</strong> Resolve/Unresolve selected comment (or Single/2-Pane) • <strong>Alt+Shift+S</strong> Reply selected comment • <strong>Alt+W</strong> Word/Char diff • <strong>PgUp</strong>/<strong>PgDn</strong> Page &amp; select first line • <strong>Shift+PgUp</strong>/<strong>PgDn</strong> Prev/Next file card in main pane • <strong>Ctrl+PgUp</strong>/<strong>PgDn</strong> Prev/Next left-pane PR or file • <strong>Alt+↑</strong>/<strong>↓</strong> Prev/Next diff line • <strong>Alt+Shift+↑</strong>/<strong>↓</strong> Prev/Next sandhi diff • <strong>Ctrl+Enter</strong> Comment selected line / Submit • <strong>Ctrl+Click</strong> Insert comment • <strong>Shift+Enter</strong> Multiline reply • <strong>Alt+O</strong> Open • <strong>Alt+C</strong> Pend+Comm • <strong>Alt+M</strong> Merged • <strong>Alt+L</strong>/<strong>0</strong> All • <strong>Alt+B</strong> Browser • <strong>Alt+Shift+M</strong> Merge • <strong>Alt+Shift+C</strong> Close/Reopen • <strong>Alt+1</strong> Approve • <strong>Alt+2</strong> Request Changes • <strong>Alt+3</strong> Feedback • <strong>Ctrl+R</strong> Refresh • <strong>j</strong>/<strong>k</strong> navigate files • <strong>[</strong>/<strong>]</strong> Prev/Next PR • <strong>?</strong> About/Shortcuts • <strong>Esc</strong> Close panel/bar/composer</div>
   <footer id="aboutFooter" class="about-footer">
     <div>
       <strong>diff_san — Pull Requests</strong> (<a href="https://github.com/sanskrit-coders/diff_san" target="_blank" rel="noopener noreferrer">github.com/sanskrit-coders/diff_san</a>) —
@@ -7739,12 +7739,12 @@ function renderThreadHtml(item) {
     t.is_outdated ? `<span class="pill" style="padding:0 6px;">Outdated (orig L${t.original_line ?? '?'})</span>` : "",
   ].join(" ");
   const canResolve = t.id && !/^\d+$/.test(t.id);
-  const resolveLabel = t.is_resolved ? 'Unresol<u class="sc-key sc-alt">v</u>e' : 'Resol<u class="sc-key sc-alt">v</u>e';
+  const resolveLabel = t.is_resolved ? 'Unre<u class="sc-key sc-alt">s</u>olve' : 'Re<u class="sc-key sc-alt">s</u>olve';
   const resolveBtn = canResolve
-    ? `<button class="small" title="${t.is_resolved ? 'Unresolve' : 'Resolve'} thread (Alt+V)" onclick="toggleResolveThreadIdx(${tk})">${resolveLabel}</button>`
+    ? `<button class="small" title="${t.is_resolved ? 'Unresolve' : 'Resolve'} thread (Alt+S when selected)" onclick="toggleResolveThreadIdx(${tk})">${resolveLabel}</button>`
     : "";
   const resolveSummaryBtn = canResolve
-    ? `<button class="small" title="${t.is_resolved ? 'Unresolve' : 'Resolve'} thread (Alt+V)" onclick="event.preventDefault(); event.stopPropagation(); toggleResolveThreadIdx(${tk})">${resolveLabel}</button>`
+    ? `<button class="small" title="${t.is_resolved ? 'Unresolve' : 'Resolve'} thread (Alt+S when selected)" onclick="event.preventDefault(); event.stopPropagation(); toggleResolveThreadIdx(${tk})">${resolveLabel}</button>`
     : "";
   const commentsHtml = (t.comments || []).map(c => `
     <div class="thread-comment">
@@ -7756,8 +7756,8 @@ function renderThreadHtml(item) {
     </div>`).join("");
   const replyHtml = rootCommentId
     ? `<div class="row" style="margin-top:4px; align-items:flex-end;">
-        <textarea id="replyInput_${tk}" class="reply-input" rows="1" title="Reply to thread (Alt+R selects, Enter sends, Shift+Enter newline)" placeholder="Reply to thread (Alt+R selects, Shift+Enter for newline, Enter to send)..." onfocus="const b=this.closest('.thread-box'); if(b && b!==_activePrCommentEl) selectActivePrCommentEl(b);" oninput="autoResizeReplyBox(this)" onkeydown="if(event.key==='Enter'&&!event.shiftKey&&!event.altKey&&!event.metaKey){event.preventDefault(); event.stopPropagation(); submitReplyIdx(${tk});}"></textarea>
-        <button class="small primary" title="Submit reply (Ctrl+Enter)" onclick="submitReplyIdx(${tk})"><u class="sc-key sc-alt">R</u>eply</button>
+        <textarea id="replyInput_${tk}" class="reply-input" rows="1" title="Reply to thread (Alt+Shift+S selects, Enter sends, Shift+Enter newline)" placeholder="Reply to thread (Alt+Shift+S selects, Shift+Enter for newline, Enter to send)..." onfocus="const b=this.closest('.thread-box'); if(b && b!==_activePrCommentEl) selectActivePrCommentEl(b);" oninput="autoResizeReplyBox(this)" onkeydown="if(event.key==='Enter'&&!event.shiftKey&&!event.altKey&&!event.metaKey){event.preventDefault(); event.stopPropagation(); submitReplyIdx(${tk});}"></textarea>
+        <button class="small primary" title="Reply to thread (Alt+Shift+S selects; Ctrl+Enter sends)" onclick="submitReplyIdx(${tk})">Reply</button>
         ${resolveBtn}
       </div>`
     : (resolveBtn ? `<div class="row" style="justify-content:flex-end; margin-top:4px;">${resolveBtn}</div>` : "");
@@ -7955,6 +7955,7 @@ function getActivePrCheckedScopeKey() {
 
 function selectDiffRow(rowKey, { scroll = true, focusFile = true, preserveDiffFocus = false } = {}) {
   if (!preserveDiffFocus && typeof clearActiveDiffFocus === "function") clearActiveDiffFocus();
+  if (!preserveDiffFocus && typeof clearActivePrCommentHighlight === "function") clearActivePrCommentHighlight();
   if (!preserveDiffFocus && typeof blurStrayUiFocus === "function") blurStrayUiFocus();
   const prevKey = selectedDiffRowKey;
   if (prevKey && prevKey !== rowKey) {
@@ -9344,7 +9345,7 @@ document.addEventListener("keydown", (ev) => {
     return;
   }
 
-  // Alt+Shift+M Merge PR, Alt+Shift+C Close/Reopen PR, Alt+Shift+Up/Down Sandhi jump; Alt+R Reply comment, Alt+V Resolve comment, Alt+W Word/Char diff; Alt+O/C/M/L/0 filters; Alt+B Browser; Alt+1/2/3 review actions
+  // Alt+Shift+M Merge PR, Alt+Shift+C Close/Reopen PR, Alt+Shift+S Reply comment, Alt+Shift+Up/Down Sandhi jump; Alt+S Resolve/Unresolve selected comment (or Single/2-Pane when none selected); Alt+W Word/Char diff; Alt+O/C/M/L/0 filters; Alt+B Browser; Alt+1/2/3 review actions
   if (ev.altKey && !ev.ctrlKey && !ev.metaKey) {
     const ak = (ev.key || "").toLowerCase();
     const ac = ev.code || "";
@@ -9364,16 +9365,11 @@ document.addEventListener("keydown", (ev) => {
         toggleActivePrState();
         return;
       }
-      return;
-    }
-    if (ak === "r" || ac === "KeyR") {
-      ev.preventDefault();
-      focusReplyBoxForSelectedComment();
-      return;
-    }
-    if (ak === "v" || ac === "KeyV") {
-      ev.preventDefault();
-      toggleResolveSelectedComment();
+      if (ak === "s" || ac === "KeyS") {
+        ev.preventDefault();
+        focusReplyBoxForSelectedComment();
+        return;
+      }
       return;
     }
     if (ak === "w" || ac === "KeyW") {
@@ -9388,7 +9384,11 @@ document.addEventListener("keydown", (ev) => {
     }
     if (ak === "s" || ac === "KeyS") {
       ev.preventDefault();
-      toggleSinglePane(!isSinglePaneMode());
+      if (resolveSelectedPrCommentBox()) {
+        toggleResolveSelectedComment();
+      } else {
+        toggleSinglePane(!isSinglePaneMode());
+      }
       return;
     }
     const stateShortcuts = { o: "open", c: "pend_comm", m: "merged", l: "all", "0": "all" };

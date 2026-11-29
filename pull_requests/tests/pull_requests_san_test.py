@@ -1798,7 +1798,7 @@ def test_frontend_js_renders_char_diffs_and_comments(tmp_path: Path):
     "  _activePrCommentEl = cResolved;\n"
     "  listeners['keydown']({ key: 'D', code: 'KeyD', ctrlKey: false, altKey: true, metaKey: false, shiftKey: true, target: { tagName: 'BODY' }, preventDefault(){} });\n"
     "  if (!cOpen.classList.contains('diff-comment-cur')) throw new Error('Alt+Shift+D from resolved comment did not move to preceding unresolved');\n"
-    "  // Alt+R focuses/selects reply box of selected thread (expanding resolved details if collapsed); Alt+V resolves/unresolves selected thread\n"
+    "  // Alt+Shift+S focuses/selects reply box of selected thread (expanding resolved details if collapsed); Alt+S resolves/unresolves selected thread (old Alt+R / Alt+V no longer fire)\n"
     "  const tkOpenIdx = threadRegistry.findIndex(x => x && !x.is_resolved && x.id && !/^\\d+$/.test(String(x.id)));\n"
     "  const tkResIdx = threadRegistry.findIndex(x => x && x.is_resolved && x.id && !/^\\d+$/.test(String(x.id)));\n"
     "  if (tkOpenIdx < 0 || tkResIdx < 0) throw new Error('Expected open and resolved GraphQL threads in threadRegistry');\n"
@@ -1817,15 +1817,31 @@ def test_frontend_js_renders_char_diffs_and_comments(tmp_path: Path):
     "    throw new Error('ArrowLeft did not collapse resolved comment cleanly');\n"
     "  }\n"
     "  listeners['keydown']({ key: 'r', code: 'KeyR', ctrlKey: false, altKey: true, metaKey: false, shiftKey: false, target: { tagName: 'BODY' }, preventDefault(){} });\n"
-    "  if (!cResolved.open || !elems['replyInput_' + tkResIdx].focused) throw new Error('Alt+R did not expand resolved thread and focus its reply box');\n"
+    "  if (cResolved.open || elems['replyInput_' + tkResIdx].focused) throw new Error('Old Alt+R unexpectedly triggered reply box');\n"
+    "  listeners['keydown']({ key: 'S', code: 'KeyS', ctrlKey: false, altKey: true, metaKey: false, shiftKey: true, target: { tagName: 'BODY' }, preventDefault(){} });\n"
+    "  if (!cResolved.open || !elems['replyInput_' + tkResIdx].focused) throw new Error('Alt+Shift+S did not expand resolved thread and focus its reply box');\n"
     "  _activePrCommentEl = cOpen;\n"
+    "  const wasSingleBeforeResolve = isSinglePaneMode();\n"
     "  const fetchBeforeResolve = fetched.length;\n"
     "  listeners['keydown']({ key: 'v', code: 'KeyV', ctrlKey: false, altKey: true, metaKey: false, shiftKey: false, target: { tagName: 'BODY' }, preventDefault(){} });\n"
+    "  await new Promise(r => setTimeout(r, 15));\n"
+    "  if (fetched.slice(fetchBeforeResolve).some(c => c.url.endsWith('/resolve_thread'))) {\n"
+    "    throw new Error('Old Alt+V unexpectedly resolved thread');\n"
+    "  }\n"
+    "  listeners['keydown']({ key: 's', code: 'KeyS', ctrlKey: false, altKey: true, metaKey: false, shiftKey: false, target: { tagName: 'BODY' }, preventDefault(){} });\n"
     "  await new Promise(r => setTimeout(r, 20));\n"
     "  const resCall = fetched.slice(fetchBeforeResolve).find(c => c.url.endsWith('/resolve_thread'));\n"
     "  if (!resCall || !resCall.body.includes(String(threadRegistry[tkOpenIdx].id)) || !resCall.body.includes('\"resolve\":true')) {\n"
-    "    throw new Error('Alt+V did not resolve selected comment thread: ' + JSON.stringify(fetched.slice(fetchBeforeResolve)));\n"
+    "    throw new Error('Alt+S did not resolve selected comment thread: ' + JSON.stringify(fetched.slice(fetchBeforeResolve)));\n"
     "  }\n"
+    "  if (isSinglePaneMode() !== wasSingleBeforeResolve) {\n"
+    "    throw new Error('Alt+S toggled single-pane mode while a comment was selected');\n"
+    "  }\n"
+    "  // Clicking/selecting a non-comment diff line clears comment highlight so Alt+S toggles Single/2-Pane again\n"
+    "  if (r1) selectDiffRow(r1.rowKey, { scroll: false, focusFile: true });\n"
+    "  listeners['keydown']({ key: 's', code: 'KeyS', ctrlKey: false, altKey: true, metaKey: false, shiftKey: false, target: { tagName: 'BODY' }, preventDefault(){} });\n"
+    "  if (isSinglePaneMode() === wasSingleBeforeResolve) throw new Error('Alt+S did not toggle single-pane after clearing comment selection');\n"
+    "  listeners['keydown']({ key: 's', code: 'KeyS', ctrlKey: false, altKey: true, metaKey: false, shiftKey: false, target: { tagName: 'BODY' }, preventDefault(){} });\n"
     "  elems['prContainer'].querySelectorAll = prevPrQsa;\n"
     "  // PR/file badges count unresolved comments rather than threads (no 'threads' label)\n"
     "  filteredPrs = [\n"
@@ -2170,6 +2186,8 @@ def test_static_pr_export_and_github_rest_adapter(tmp_path: Path):
   subprocess.check_call(["node", str(js_file)])
   shortcut_line = static_html.split('id="shortcutFooter"')[1].split('</div>')[0]
   assert "<strong>Ctrl+F</strong>" in shortcut_line and "<strong>Shift+PgUp</strong>" in shortcut_line
+  assert "<strong>Alt+S</strong> Resolve/Unresolve selected comment" in shortcut_line
+  assert "<strong>Alt+Shift+S</strong> Reply selected comment" in shortcut_line
   assert "#shortcutFooter strong" in static_html
   assert "main::-webkit-scrollbar" in static_html and ".scroll-list::-webkit-scrollbar" in static_html and "scrollbar-gutter: stable" in static_html
 
