@@ -2685,8 +2685,16 @@ function getActiveSidebarFilePath() {
   if (focusedIdx < 0 || focusedIdx >= currentItems.length) return "";
   const it = currentItems[focusedIdx];
   const files = latestSummary?.files || [];
-  const match = files.find(f => f.file_path === it.vp_file || f.file_path === it.display_file || f.file_path === it.pp_file || (it.rel_path && f.rel_display === it.rel_path));
-  return match ? match.file_path : (it.vp_file || it.display_file || "");
+  for (const cand of [it.vp_file, it.display_file, it.pp_file]) {
+    if (!cand) continue;
+    const match = files.find(f => f.file_path === cand);
+    if (match) return match.file_path;
+  }
+  if (it.rel_path) {
+    const relMatch = files.find(f => f.rel_display === it.rel_path);
+    if (relMatch) return relMatch.file_path;
+  }
+  return it.vp_file || it.display_file || "";
 }
 
 function syncActiveSidebarFileHighlight({ scroll = false } = {}) {
