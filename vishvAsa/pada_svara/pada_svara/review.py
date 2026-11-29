@@ -14,6 +14,7 @@ import subprocess
 import tempfile
 from typing import Any, Iterable, Sequence
 
+from doc_curation.md.content_processor.details import common as details_common
 from doc_curation.md.content_processor.include import seeker as include_seeker
 from doc_curation.md.content_processor.include import transformer as include_transformer
 from doc_curation.sanskrit.accent import reconciler
@@ -437,24 +438,42 @@ def _strip_js_include_spans(body: str) -> str:
   return "".join(parts).strip("\n")
 
 
+def _iter_plain_leaf_details(text: str, *, skip_js_includes: bool = False) -> list[details_common.DetailBlock]:
+  """Return balanced leaf ``<details>`` blocks whose ``<summary>`` contains no child HTML tags."""
+  return [
+    blk
+    for blk in details_common.parse_details(
+      text,
+      skip_js_includes=skip_js_includes,
+      leaves_only=True,
+      require_summary=True,
+    )
+    if "<" not in blk.title
+  ]
+
+
 def _extract_static_vp_body_text(txt: str) -> tuple[str, str]:
   """Extract ``(summary, body)`` from a ``vishvAsa-prastutiH`` markdown string (excluding child ``js_include`` spans)."""
   _, body = _strip_frontmatter(txt)
   stripped = body.strip()
-  m_det = re.fullmatch(
-    r"<details(?:\s+open)?><summary>([^<]*)</summary>(.*?)</details>",
-    stripped,
-    flags=re.S | re.I,
+  top_blocks = details_common.parse_details(
+    stripped, skip_js_includes=False, recursive=False, require_summary=True
   )
-  if m_det and m_det.group(1).strip().startswith("विश्वास-प्रस्तुतिः"):
-    return m_det.group(1).strip(), _strip_js_include_spans(m_det.group(2).strip("\n"))
+  if (
+    len(top_blocks) == 1
+    and top_blocks[0].start == 0
+    and top_blocks[0].end == len(stripped)
+    and "<" not in top_blocks[0].title
+    and top_blocks[0].title.startswith("विश्वास-प्रस्तुतिः")
+  ):
+    return top_blocks[0].title, _strip_js_include_spans(top_blocks[0].body_raw.strip("\n"))
   leaves = [
-    m
-    for m in reconciler.LEAF_DETAILS_RE.finditer(body)
-    if m.group(1).strip().startswith("विश्वास-प्रस्तुतिः")
+    b
+    for b in _iter_plain_leaf_details(body)
+    if b.title.startswith("विश्वास-प्रस्तुतिः")
   ]
   if len(leaves) == 1:
-    return leaves[0].group(1).strip(), _strip_js_include_spans(leaves[0].group(2).strip("\n"))
+    return leaves[0].title, _strip_js_include_spans(leaves[0].body_raw.strip("\n"))
   return "विश्वास-प्रस्तुतिः", _strip_js_include_spans(stripped)
 
 
@@ -466,15 +485,12 @@ def _extract_static_vp_body(fp: str) -> tuple[str, str]:
 def _extract_pp_blocks_from_file(fp: str) -> tuple[list[tuple[str, str, int]], str]:
   """Return ``([(summary, body, pp_block_idx), ...], mula_preview)`` from a file outside ``js_include``s."""
   txt = open(fp, encoding="utf-8", errors="ignore").read()
-  inc = reconciler.find_js_include_spans(txt)
   pp_blocks: list[tuple[str, str, int]] = []
   mula_parts: list[str] = []
   pp_idx = 0
-  for m in reconciler.LEAF_DETAILS_RE.finditer(txt):
-    if inc and any(a <= m.start() < b for a, b in inc):
-      continue
-    hdr = m.group(1).strip()
-    body = m.group(2).strip("\n")
+  for blk in _iter_plain_leaf_details(txt, skip_js_includes=True):
+    hdr = blk.title
+    body = blk.body_raw.strip("\n")
     if hdr.startswith("पद-पाठः (यान्त्रिकः"):
       pp_blocks.append((hdr, body, pp_idx))
       pp_idx += 1
@@ -907,17 +923,7 @@ def _align_cluster_to_items(
 
 def _outer_details_spans(txt: str) -> list[tuple[int, int]]:
   """Return top-level ``<details>...</details>`` character spans (including nested children)."""
-  spans: list[tuple[int, int]] = []
-  stack: list[int] = []
-  for m in re.finditer(r"<details\b[^>]*>|</details>", txt, re.I):
-    tok = m.group(0)
-    if tok.lower().startswith("<details"):
-      stack.append(m.start())
-    elif stack:
-      start_pos = stack.pop()
-      if not stack:
-        spans.append((start_pos, m.end()))
-  return spans
+  return details_common.get_top_level_detail_spans(txt, skip_js_includes=False)
 
 
 def _outer_heading_positions(txt: str) -> list[int]:
@@ -1031,16 +1037,15 @@ def _extract_clusters_from_content_or_mixed(
   # Collect ordered block events from leaf <details> plus any unfilled empty leaf js_includes
   events: list[dict[str, Any]] = []
   leaf_spans: list[tuple[int, int]] = []
-  for m in reconciler.LEAF_DETAILS_RE.finditer(txt):
-    hdr = m.group(1).strip()
-    inc_url = _innermost_js_include(m.start(), all_inc)
+  for blk in _iter_plain_leaf_details(txt):
+    inc_url = _innermost_js_include(blk.start, all_inc)
     src_file = _res_url(inc_url) if inc_url else fp
-    leaf_spans.append((m.start(), m.end()))
+    leaf_spans.append((blk.start, blk.end))
     events.append({
-      "start": m.start(),
-      "end": m.end(),
-      "hdr": hdr,
-      "body": m.group(2).strip("\n"),
+      "start": blk.start,
+      "end": blk.end,
+      "hdr": blk.title,
+      "body": blk.body_raw.strip("\n"),
       "src_file": src_file or fp,
       "inc_url": inc_url,
     })
@@ -1711,14 +1716,12 @@ def apply_vp_decision_for_item(
           new_txt = txt[:ts] + rep + txt[te:]
           fallback_used = True
   else:
-    for vm in reconciler.LEAF_DETAILS_RE.finditer(txt):
-      if not vm.group(1).strip().startswith("विश्वास-प्रस्तुतिः"):
+    for vm in _iter_plain_leaf_details(txt):
+      if not vm.title.startswith("विश्वास-प्रस्तुतिः"):
         continue
-      vb_raw = vm.group(2)
+      vb_raw = vm.body_raw
       vb_cmp = vb_raw.strip("\n")
       if vb_cmp == old_body or _strip_feedback_for_compare(vb_cmp) == _strip_feedback_for_compare(old_body):
-        open_end = vm.group(0).find("</summary>") + len("</summary>")
-        close_start = vm.group(0).rfind("</details>")
         if old_body in vb_raw:
           new_vb = vb_raw.replace(old_body, new_body, 1)
         else:
@@ -1732,15 +1735,15 @@ def apply_vp_decision_for_item(
           tm = occ_list[occ_idx]
           new_vb = vb_raw[: tm.start()] + rep + vb_raw[tm.end() :]
           fallback_used = True
-        new_block = vm.group(0)[:open_end] + new_vb + vm.group(0)[close_start:]
-        new_txt = txt[: vm.start()] + new_block + txt[vm.end() :]
+        new_block = txt[vm.start : vm.body_start] + new_vb + txt[vm.close_start : vm.end]
+        new_txt = txt[: vm.start] + new_block + txt[vm.end :]
         break
 
   if new_txt is None:
     raise ValueError(
       f"Could not locate target विश्वास-प्रस्तुतिः block in {fp} (file changed on disk since last scan — press Ctrl+R to rescan)"
     )
-  if new_txt.count("<details") != txt.count("<details") or new_txt.count("</details>") != txt.count("</details>"):
+  if details_common.count_details_tags(new_txt, skip_js_includes=False) != details_common.count_details_tags(txt, skip_js_includes=False):
     raise RuntimeError(f"Refused edit that would unbalance <details> in {fp}")
 
   with open(fp, "w", encoding="utf-8") as fh:
@@ -1814,17 +1817,14 @@ def insert_feedback_for_item(
     fp = item.pp_file
     txt = open(fp, encoding="utf-8").read()
     pp_matches = [
-      m
-      for m in reconciler.LEAF_DETAILS_RE.finditer(txt)
-      if m.group(1).strip().startswith("पद-पाठः (यान्त्रिकः")
+      blk
+      for blk in _iter_plain_leaf_details(txt)
+      if blk.title.startswith("पद-पाठः (यान्त्रिकः")
     ]
     if not (0 <= item.pp_block_idx < len(pp_matches)):
       raise ValueError(f"Could not locate पद-पाठः block #{item.pp_block_idx} in {fp}")
     pm = pp_matches[item.pp_block_idx]
-    block_full = pm.group(0)
-    open_end = block_full.find("</summary>") + len("</summary>")
-    close_start = block_full.rfind("</details>")
-    body = block_full[open_end:close_start]
+    body = pm.body_raw
 
     body_lines = body.splitlines(keepends=True)
     bullet_pos_list = [idx for idx, ln in enumerate(body_lines) if ln.startswith("- ")]
@@ -1841,9 +1841,9 @@ def insert_feedback_for_item(
     body_lines[b_idx] = new_raw + nl
     updated_line = new_raw
 
-    new_block = block_full[:open_end] + "".join(body_lines) + block_full[close_start:]
-    new_txt = txt[: pm.start()] + new_block + txt[pm.end() :]
-    if new_txt.count("<details") != txt.count("<details") or new_txt.count("</details>") != txt.count("</details>"):
+    new_block = txt[pm.start : pm.body_start] + "".join(body_lines) + txt[pm.close_start : pm.end]
+    new_txt = txt[: pm.start] + new_block + txt[pm.end :]
+    if details_common.count_details_tags(new_txt, skip_js_includes=False) != details_common.count_details_tags(txt, skip_js_includes=False):
       raise RuntimeError(f"Refused edit that would unbalance <details> in {fp}")
     with open(fp, "w", encoding="utf-8") as fh:
       fh.write(new_txt)
@@ -1876,20 +1876,19 @@ def insert_feedback_for_item(
             target_m = (m_occ.start(), m_occ.end())
         else:
           vp_blocks = [
-            m
-            for m in reconciler.LEAF_DETAILS_RE.finditer(txt)
-            if m.group(1).strip().startswith("विश्वास-प्रस्तुतिः")
+            blk
+            for blk in _iter_plain_leaf_details(txt)
+            if blk.title.startswith("विश्वास-प्रस्तुतिः")
           ]
           for vm in vp_blocks:
-            vb_inner = vm.group(2)
+            vb_inner = vm.body_raw
             inner_occ = [m for m in re.finditer(re.escape(token), vb_inner)]
             if item.vp_sug_occ_idx < len(inner_occ) and (
               _strip_feedback_for_compare(vb_inner.strip("\n")) == _strip_feedback_for_compare(item.vp_raw_body)
               or item.vp_raw_body[:40] in vb_inner
             ):
               m_rel = inner_occ[item.vp_sug_occ_idx]
-              open_end = vm.group(0).find("</summary>") + len("</summary>")
-              target_m = (vm.start() + open_end + m_rel.start(), vm.start() + open_end + m_rel.end())
+              target_m = (vm.body_start + m_rel.start(), vm.body_start + m_rel.end())
               break
 
     if target_m is not None:
@@ -1916,24 +1915,22 @@ def insert_feedback_for_item(
         new_txt = f"{core_vp} {comment}\n" if comment else f"{core_vp}\n"
       else:
         vp_blocks = [
-          m
-          for m in reconciler.LEAF_DETAILS_RE.finditer(txt)
-          if m.group(1).strip().startswith("विश्वास-प्रस्तुतिः")
+          blk
+          for blk in _iter_plain_leaf_details(txt)
+          if blk.title.startswith("विश्वास-प्रस्तुतिः")
         ]
         for vm in vp_blocks:
-          vb_inner = vm.group(2)
+          vb_inner = vm.body_raw
           if _strip_feedback_for_compare(vb_inner.strip("\n")) == _strip_feedback_for_compare(item.vp_raw_body):
-            open_end = vm.group(0).find("</summary>") + len("</summary>")
-            close_start = vm.group(0).rfind("</details>")
             vb_core, _ = reconciler.split_padapatha_line_comment(vb_inner.rstrip("\n"))
             new_vb = f"{vb_core} {comment}\n" if comment else f"{vb_core}\n"
-            new_block = vm.group(0)[:open_end] + new_vb + vm.group(0)[close_start:]
-            new_txt = txt[: vm.start()] + new_block + txt[vm.end() :]
+            new_block = txt[vm.start : vm.body_start] + new_vb + txt[vm.close_start : vm.end]
+            new_txt = txt[: vm.start] + new_block + txt[vm.end :]
             break
 
     if new_txt is None:
       raise ValueError(f"Could not locate target विश्वास-प्रस्तुतिः span in {fp}")
-    if new_txt.count("<details") != txt.count("<details") or new_txt.count("</details>") != txt.count("</details>"):
+    if details_common.count_details_tags(new_txt, skip_js_includes=False) != details_common.count_details_tags(txt, skip_js_includes=False):
       raise RuntimeError(f"Refused edit that would unbalance <details> in {fp}")
     if new_txt != txt:
       with open(fp, "w", encoding="utf-8") as fh:
@@ -1958,9 +1955,9 @@ def insert_feedback_for_item(
         rescan_tokens=True,
       )
     else:
-      for vm in reconciler.LEAF_DETAILS_RE.finditer(new_txt):
-        if vm.group(1).strip().startswith("विश्वास-प्रस्तुतिः"):
-          vb_inner = vm.group(2).strip("\n")
+      for vm in _iter_plain_leaf_details(new_txt):
+        if vm.title.startswith("विश्वास-प्रस्तुतिः"):
+          vb_inner = vm.body_raw.strip("\n")
           if _strip_feedback_for_compare(vb_inner) == _strip_feedback_for_compare(old_vp_snap):
             item.vp_raw_body = vb_inner
             _sync_sibling_vp_snapshots(

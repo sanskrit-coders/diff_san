@@ -5,6 +5,7 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
+from doc_curation.md.content_processor.details import common as details_common
 from doc_curation.sanskrit.accent import reconciler, validator
 from pada_svara import review, review_gui
 
@@ -86,14 +87,16 @@ def test_scan_inline_context_window_and_feedback_insertion(tmp_path: Path):
 
   # Confirm the updated पद-पाठः block still parses cleanly and passes validator checks
   pp_blocks = [
-    m for m in reconciler.LEAF_DETAILS_RE.finditer(md_file.read_text(encoding="utf-8"))
-    if m.group(1).strip().startswith("पद-पाठः")
+    blk for blk in details_common.parse_details(
+      md_file.read_text(encoding="utf-8"), skip_js_includes=False, leaves_only=True, require_summary=True
+    )
+    if blk.title.startswith("पद-पाठः")
   ]
   assert len(pp_blocks) == 1
-  parsed = reconciler.parse_padapatha_items(pp_blocks[0].group(2).strip())
+  parsed = reconciler.parse_padapatha_items(pp_blocks[0].body)
   assert len(parsed) == 5
   assert parsed[2].vyat is True and parsed[2].ar == "अ᳓रण्या" and parsed[2].ref == "अर᳓ण्या"
-  assert validator.validate_padapatha_block(pp_blocks[0].group(1).strip(), pp_blocks[0].group(2).strip()) == []
+  assert validator.validate_padapatha_block(pp_blocks[0].title, pp_blocks[0].body) == []
 
   # Updating and clearing feedback works cleanly without duplicating markers
   review.insert_feedback_for_item(item, "Check RV accent too!!", scan_dir=str(content_dir))
