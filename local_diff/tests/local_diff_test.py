@@ -865,9 +865,9 @@ def test_pure_js_diff_engine_parity_and_static_export_with_gap_expand(tmp_path: 
     "  const ldGitInp = document.getElementById('gitPathInput');\n"
     "  ldMainEl.focus = () => { global.document.activeElement = ldMainEl; };\n"
     "  global.document.activeElement = ldGitInp;\n"
-    "  // First Escape closes open diffFindBar rather than moving focus away; second Escape focuses #mainPane\n"
+    "  // First Escape clears active find without hiding the inline Row 3 diffFindBar; second Escape focuses #mainPane\n"
     "  listeners['keydown']({ key: 'Escape', altKey: false, ctrlKey: false, metaKey: false, shiftKey: false, target: ldGitInp, preventDefault(){}, stopPropagation(){} });\n"
-    "  if (elems['diffFindBar'].style.display !== 'none' || global.document.activeElement === ldMainEl) throw new Error('First Escape should close diffFindBar only');\n"
+    "  if (_diffFindMatches.length !== 0 || elems['diffFindBar'].style.display === 'none' || global.document.activeElement === ldMainEl) throw new Error('First Escape should clear find state while keeping inline bar visible');\n"
     "  listeners['keydown']({ key: 'Escape', altKey: false, ctrlKey: false, metaKey: false, shiftKey: false, target: ldGitInp, preventDefault(){}, stopPropagation(){} });\n"
     "  if (global.document.activeElement !== ldMainEl) throw new Error('local_diff Escape did not focus #mainPane');\n"
     "})().catch(err => { console.error(err); process.exit(1); });\n"
@@ -876,6 +876,8 @@ def test_pure_js_diff_engine_parity_and_static_export_with_gap_expand(tmp_path: 
   assert '<u class="sc-key sc-ctrl">R</u>efresh' in static_html
   assert '(Alt+S)' not in static_html and '<u class="sc-key sc-alt">S</u>ingle' not in static_html
   assert "ak === 's'" not in static_html and 'ak === "s"' not in static_html
+  assert 'id="findBtn"' not in static_html
+  assert 'id="headerThirdRow"' in static_html and 'id="diffFindBar"' in static_html
   assert '<u class="sc-key sc-ctrl">F</u>ind' in static_html
   assert 'Select <u class="sc-key sc-ctrl">A</u>ll' in static_html
   shortcut_line = static_html.split('id="shortcutFooter"')[1].split('</div>')[0]

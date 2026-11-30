@@ -2216,6 +2216,8 @@ def test_static_pr_export_and_github_rest_adapter(tmp_path: Path):
   subprocess.check_call(["node", str(js_file)])
   shortcut_line = static_html.split('id="shortcutFooter"')[1].split('</div>')[0]
   assert "<strong>Ctrl+F</strong>" in shortcut_line and "<strong>Shift+PgUp</strong>" in shortcut_line
+  assert 'id="findBtn"' not in static_html
+  assert 'id="headerThirdRow"' in static_html and 'id="diffFindBar"' in static_html and '<u class="sc-key sc-ctrl">F</u>ind' in static_html
   assert "<strong>Alt+S</strong> Resolve/Unresolve selected comment" in shortcut_line
   assert "<strong>Alt+Shift+S</strong> Reply selected comment" in shortcut_line
   assert "#shortcutFooter strong" in static_html

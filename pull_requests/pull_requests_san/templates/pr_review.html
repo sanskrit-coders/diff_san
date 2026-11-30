@@ -305,11 +305,13 @@
       <input id="wrapLinesChk" type="checkbox" checked onchange="renderActivePrFiles()" /> Wrap
     </label>
     <button id="gdSelectionBtn" class="small" title="Look up currently selected text in GoldenDict" onclick="lookupSelectedGoldenDict()">📖 GD</button>
-    <button id="findBtn" class="small" type="button" title="Find text or combining marks like ँ across spans (Ctrl+F)" onclick="openDiffFindBar()">🔍 <u class="sc-key sc-ctrl">F</u>ind</button>
     <button id="settingsBtn" class="small" type="button" title="Customize deleted and added diff highlight colors" onclick="toggleSettingsPane()">⚙ Settings</button>
     <button id="helpBtn" class="small" type="button" title="About &amp; keyboard shortcuts (?)" onclick="toggleHelpPane()">?</button>
   </div>
-  <div id="headerPrActions" class="row" style="display:none; padding-top:3px; border-top:1px solid #ece6da; gap:5px;"></div>
+  <div id="headerThirdRow" class="row header-third-row">
+    <div id="diffFindBar" class="diff-find-bar"></div>
+    <div id="headerPrActions" class="row" style="display:none; gap:5px; padding-left:6px; border-left:1px solid #ece6da;"></div>
+  </div>
 </header>
 <div id="staticTokenRow" class="settings-drawer token-drawer" style="display:none;">
   <label style="font-size:14px;">GitHub PAT (localStorage): <input id="staticTokenInput" type="password" placeholder="ghp_... or github_pat_..." style="width:240px; font-size:14px; padding:4px 8px;" onkeydown="if(event.key==='Enter') saveStaticGithubToken(false)" /></label>
@@ -1638,7 +1640,7 @@ function renderHeaderPrActions(detail, ms, drafts) {
       ? `<button id="headerReopenPrBtn" class="small" title="Reopen this pull request on GitHub (Alt+Shift+C)" onclick="setActivePrState('open')">↺ Reopen</button>`
       : "");
   bar.innerHTML = `
-    <span class="mono" title="${esc(s.repo_full_name)}#${s.number}" style="font-size:12.5px; font-weight:700; color:var(--blue); max-width:240px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${esc(s.repo_full_name)}#${s.number}</span>
+    <span class="mono" title="${esc(s.repo_full_name)}#${s.number}" style="font-size:12.5px; font-weight:700; color:var(--blue); max-width:170px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${esc(s.repo_full_name)}#${s.number}</span>
     ${ms.badgeHtml}
     ${numDrafts ? `<button id="headerSubmitPendingReviewBtn" class="small primary submit-pending-review-btn" onclick="submitPendingReview()">Submit Review (${numDrafts})</button>` : ""}
     ${mergeHtml}

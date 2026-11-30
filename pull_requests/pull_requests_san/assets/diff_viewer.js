@@ -1479,16 +1479,31 @@ function stepDiffFind(delta = 1) {
   _applyDiffFindUi(true, true);
 }
 
+const _DIFF_FIND_BAR_HTML = `
+  <label title="Find text or combining marks like ँ across spans (Ctrl+F)">🔍 <u class="sc-key sc-ctrl">F</u>ind: <input id="diffFindInput" type="text" placeholder="Find (ँ, ᳓, spans)..." oninput="runDiffFind(this.value)" onkeydown="if(event.key==='Enter'){event.preventDefault(); stepDiffFind(event.shiftKey ? -1 : 1);}else if(event.key==='Escape'){event.preventDefault(); event.stopPropagation(); closeDiffFindBar();}" /></label>
+  <span id="diffFindCount" class="diff-find-count"></span>
+  <button id="diffFindPrevBtn" class="small" type="button" title="Previous match (Shift+Enter / Ctrl+Shift+G)" onclick="stepDiffFind(-1)">▲</button>
+  <button id="diffFindNextBtn" class="small" type="button" title="Next match (Enter / Ctrl+G)" onclick="stepDiffFind(1)">▼</button>
+  <button id="diffFindCloseBtn" class="small" type="button" title="Clear find (Esc)" onclick="closeDiffFindBar()">✕</button>
+`;
+
 function isDiffFindBarOpen() {
   const bar = typeof document !== "undefined" ? document.getElementById("diffFindBar") : null;
-  return !!(bar && bar.style && bar.style.display && bar.style.display !== "none");
+  if (!bar || (bar.style && bar.style.display === "none")) return false;
+  const inp = typeof document.getElementById === "function" ? document.getElementById("diffFindInput") : null;
+  const activeEl = typeof document !== "undefined" ? document.activeElement : null;
+  const focusedInside = Boolean(
+    activeEl && ((inp && activeEl === inp) || (typeof bar.contains === "function" && bar.contains(activeEl)))
+  );
+  const hasQuery = Boolean(_diffFindQuery || (inp && inp.value) || _diffFindMatches.length);
+  return focusedInside || hasQuery;
 }
 
 function openDiffFindBar(initialText = null) {
   const bar = _ensureDiffFindBarEl();
-  if (!bar) return;
-  bar.style.display = "flex";
-  const inp = document.getElementById("diffFindInput");
+  const inp = typeof document !== "undefined" && typeof document.getElementById === "function"
+    ? document.getElementById("diffFindInput")
+    : null;
   if (inp) {
     if (initialText !== null) inp.value = initialText;
     else if (!inp.value && typeof window !== "undefined" && window.getSelection) {
@@ -1499,16 +1514,21 @@ function openDiffFindBar(initialText = null) {
     if (typeof inp.select === "function") inp.select();
     if (inp.value) runDiffFind(inp.value, { preserveIndex: false, scrollToActive: true });
   }
+  return bar;
 }
 
 function closeDiffFindBar() {
   const inp = typeof document !== "undefined" ? document.getElementById("diffFindInput") : null;
-  if (inp && typeof inp.blur === "function") inp.blur();
-  const bar = typeof document !== "undefined" ? document.getElementById("diffFindBar") : null;
-  if (bar) bar.style.display = "none";
+  if (inp) {
+    inp.value = "";
+    if (typeof inp.blur === "function") inp.blur();
+  }
+  _diffFindQuery = "";
   _diffFindMatches = [];
   _diffFindIdx = -1;
   _clearFindHighlights();
+  const countEl = typeof document !== "undefined" ? document.getElementById("diffFindCount") : null;
+  if (countEl) countEl.textContent = "";
 }
 
 function refreshDiffFindIfOpen() {
@@ -1520,18 +1540,22 @@ function refreshDiffFindIfOpen() {
 function _ensureDiffFindBarEl() {
   if (typeof document === "undefined" || typeof document.getElementById !== "function") return null;
   let bar = document.getElementById("diffFindBar");
-  if (!bar && typeof document.createElement === "function" && document.body) {
+  if (!bar && typeof document.createElement === "function") {
     bar = document.createElement("div");
     bar.id = "diffFindBar";
     bar.className = "diff-find-bar";
-    bar.innerHTML = `
-      <input id="diffFindInput" type="text" placeholder="Find (supports ँ, ᳓, spans)..." oninput="runDiffFind(this.value)" onkeydown="if(event.key==='Enter'){event.preventDefault(); stepDiffFind(event.shiftKey ? -1 : 1);}else if(event.key==='Escape'){event.preventDefault(); event.stopPropagation(); closeDiffFindBar();}" />
-      <span id="diffFindCount" class="diff-find-count"></span>
-      <button id="diffFindPrevBtn" class="small" type="button" title="Previous match (Shift+Enter / Ctrl+Shift+G)" onclick="stepDiffFind(-1)">▲</button>
-      <button id="diffFindNextBtn" class="small" type="button" title="Next match (Enter / Ctrl+G)" onclick="stepDiffFind(1)">▼</button>
-      <button id="diffFindCloseBtn" class="small" type="button" title="Close (Esc)" onclick="closeDiffFindBar()">✕</button>
-    `;
-    document.body.appendChild(bar);
+    bar.innerHTML = _DIFF_FIND_BAR_HTML;
+    const row3 = document.getElementById("headerThirdRow") || (typeof document.querySelector === "function" ? document.querySelector("header") : null);
+    const mount = row3 || document.body;
+    if (mount && typeof mount.appendChild === "function") {
+      if (row3 && typeof row3.insertBefore === "function" && row3.firstChild) {
+        row3.insertBefore(bar, row3.firstChild);
+      } else {
+        mount.appendChild(bar);
+      }
+    }
+  } else if (bar && !bar.innerHTML) {
+    bar.innerHTML = _DIFF_FIND_BAR_HTML;
   }
   return bar;
 }
@@ -2210,4 +2234,11 @@ function handleSharedDiffKeydown(ev, navCtx = null) {
     }
   }
   return false;
+}
+
+if (typeof document !== "undefined") {
+  _ensureDiffFindBarEl();
+  if (typeof document.addEventListener === "function") {
+    document.addEventListener("DOMContentLoaded", _ensureDiffFindBarEl);
+  }
 }
