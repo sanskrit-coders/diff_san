@@ -843,35 +843,35 @@
     cursor: pointer;
   }
   .diff-ctx-item:hover { background: var(--accent-soft); color: var(--accent); }
-  .diff-find-bar {
-    position: fixed;
-    top: 14px;
-    right: 18px;
-    z-index: 1400;
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-top: 3px solid var(--accent);
-    border-radius: 9px;
-    box-shadow: 0 10px 30px rgba(31, 28, 24, 0.24);
-    padding: 7px 10px;
-    display: none;
-    align-items: center;
+  .header-third-row {
+    padding-top: 3px;
+    border-top: 1px solid #ece6da;
     gap: 6px;
-    flex-wrap: wrap;
-    max-width: calc(100vw - 32px);
+    align-items: center;
   }
+  .diff-find-bar {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex-wrap: nowrap;
+    flex-shrink: 0;
+  }
+  header .diff-find-bar input,
   .diff-find-bar input {
-    width: 240px;
+    width: 175px;
     font-family: var(--dev);
-    font-size: 20px;
-    padding: 3px 8px;
+    font-size: 15px;
+    padding: 2px 6px;
+    line-height: 1.25;
   }
   .diff-find-count {
-    font-size: 15px;
+    font-size: 12px;
     color: var(--muted);
-    min-width: 58px;
+    min-width: 38px;
     text-align: center;
+    white-space: nowrap;
   }
+  .diff-find-count:empty { display: none; }
   tr.diff-row-find-cur > td {
     outline: 2px solid #f59e0b;
     outline-offset: -2px;
@@ -1261,11 +1261,13 @@
       <input id="wrapLinesChk" type="checkbox" checked onchange="renderActivePrFiles()" /> Wrap
     </label>
     <button id="gdSelectionBtn" class="small" title="Look up currently selected text in GoldenDict" onclick="lookupSelectedGoldenDict()">📖 GD</button>
-    <button id="findBtn" class="small" type="button" title="Find text or combining marks like ँ across spans (Ctrl+F)" onclick="openDiffFindBar()">🔍 <u class="sc-key sc-ctrl">F</u>ind</button>
     <button id="settingsBtn" class="small" type="button" title="Customize deleted and added diff highlight colors" onclick="toggleSettingsPane()">⚙ Settings</button>
     <button id="helpBtn" class="small" type="button" title="About &amp; keyboard shortcuts (?)" onclick="toggleHelpPane()">?</button>
   </div>
-  <div id="headerPrActions" class="row" style="display:none; padding-top:3px; border-top:1px solid #ece6da; gap:5px;"></div>
+  <div id="headerThirdRow" class="row header-third-row">
+    <div id="diffFindBar" class="diff-find-bar"></div>
+    <div id="headerPrActions" class="row" style="display:none; gap:5px; padding-left:6px; border-left:1px solid #ece6da;"></div>
+  </div>
 </header>
 <div id="staticTokenRow" class="settings-drawer token-drawer" style="display:none;">
   <label style="font-size:14px;">GitHub PAT (localStorage): <input id="staticTokenInput" type="password" placeholder="ghp_... or github_pat_..." style="width:240px; font-size:14px; padding:4px 8px;" onkeydown="if(event.key==='Enter') saveStaticGithubToken(false)" /></label>
@@ -4417,16 +4419,31 @@ function stepDiffFind(delta = 1) {
   _applyDiffFindUi(true, true);
 }
 
+const _DIFF_FIND_BAR_HTML = `
+  <label title="Find text or combining marks like ँ across spans (Ctrl+F)">🔍 <u class="sc-key sc-ctrl">F</u>ind: <input id="diffFindInput" type="text" placeholder="Find (ँ, ᳓, spans)..." oninput="runDiffFind(this.value)" onkeydown="if(event.key==='Enter'){event.preventDefault(); stepDiffFind(event.shiftKey ? -1 : 1);}else if(event.key==='Escape'){event.preventDefault(); event.stopPropagation(); closeDiffFindBar();}" /></label>
+  <span id="diffFindCount" class="diff-find-count"></span>
+  <button id="diffFindPrevBtn" class="small" type="button" title="Previous match (Shift+Enter / Ctrl+Shift+G)" onclick="stepDiffFind(-1)">▲</button>
+  <button id="diffFindNextBtn" class="small" type="button" title="Next match (Enter / Ctrl+G)" onclick="stepDiffFind(1)">▼</button>
+  <button id="diffFindCloseBtn" class="small" type="button" title="Clear find (Esc)" onclick="closeDiffFindBar()">✕</button>
+`;
+
 function isDiffFindBarOpen() {
   const bar = typeof document !== "undefined" ? document.getElementById("diffFindBar") : null;
-  return !!(bar && bar.style && bar.style.display && bar.style.display !== "none");
+  if (!bar || (bar.style && bar.style.display === "none")) return false;
+  const inp = typeof document.getElementById === "function" ? document.getElementById("diffFindInput") : null;
+  const activeEl = typeof document !== "undefined" ? document.activeElement : null;
+  const focusedInside = Boolean(
+    activeEl && ((inp && activeEl === inp) || (typeof bar.contains === "function" && bar.contains(activeEl)))
+  );
+  const hasQuery = Boolean(_diffFindQuery || (inp && inp.value) || _diffFindMatches.length);
+  return focusedInside || hasQuery;
 }
 
 function openDiffFindBar(initialText = null) {
   const bar = _ensureDiffFindBarEl();
-  if (!bar) return;
-  bar.style.display = "flex";
-  const inp = document.getElementById("diffFindInput");
+  const inp = typeof document !== "undefined" && typeof document.getElementById === "function"
+    ? document.getElementById("diffFindInput")
+    : null;
   if (inp) {
     if (initialText !== null) inp.value = initialText;
     else if (!inp.value && typeof window !== "undefined" && window.getSelection) {
@@ -4437,16 +4454,21 @@ function openDiffFindBar(initialText = null) {
     if (typeof inp.select === "function") inp.select();
     if (inp.value) runDiffFind(inp.value, { preserveIndex: false, scrollToActive: true });
   }
+  return bar;
 }
 
 function closeDiffFindBar() {
   const inp = typeof document !== "undefined" ? document.getElementById("diffFindInput") : null;
-  if (inp && typeof inp.blur === "function") inp.blur();
-  const bar = typeof document !== "undefined" ? document.getElementById("diffFindBar") : null;
-  if (bar) bar.style.display = "none";
+  if (inp) {
+    inp.value = "";
+    if (typeof inp.blur === "function") inp.blur();
+  }
+  _diffFindQuery = "";
   _diffFindMatches = [];
   _diffFindIdx = -1;
   _clearFindHighlights();
+  const countEl = typeof document !== "undefined" ? document.getElementById("diffFindCount") : null;
+  if (countEl) countEl.textContent = "";
 }
 
 function refreshDiffFindIfOpen() {
@@ -4458,18 +4480,22 @@ function refreshDiffFindIfOpen() {
 function _ensureDiffFindBarEl() {
   if (typeof document === "undefined" || typeof document.getElementById !== "function") return null;
   let bar = document.getElementById("diffFindBar");
-  if (!bar && typeof document.createElement === "function" && document.body) {
+  if (!bar && typeof document.createElement === "function") {
     bar = document.createElement("div");
     bar.id = "diffFindBar";
     bar.className = "diff-find-bar";
-    bar.innerHTML = `
-      <input id="diffFindInput" type="text" placeholder="Find (supports ँ, ᳓, spans)..." oninput="runDiffFind(this.value)" onkeydown="if(event.key==='Enter'){event.preventDefault(); stepDiffFind(event.shiftKey ? -1 : 1);}else if(event.key==='Escape'){event.preventDefault(); event.stopPropagation(); closeDiffFindBar();}" />
-      <span id="diffFindCount" class="diff-find-count"></span>
-      <button id="diffFindPrevBtn" class="small" type="button" title="Previous match (Shift+Enter / Ctrl+Shift+G)" onclick="stepDiffFind(-1)">▲</button>
-      <button id="diffFindNextBtn" class="small" type="button" title="Next match (Enter / Ctrl+G)" onclick="stepDiffFind(1)">▼</button>
-      <button id="diffFindCloseBtn" class="small" type="button" title="Close (Esc)" onclick="closeDiffFindBar()">✕</button>
-    `;
-    document.body.appendChild(bar);
+    bar.innerHTML = _DIFF_FIND_BAR_HTML;
+    const row3 = document.getElementById("headerThirdRow") || (typeof document.querySelector === "function" ? document.querySelector("header") : null);
+    const mount = row3 || document.body;
+    if (mount && typeof mount.appendChild === "function") {
+      if (row3 && typeof row3.insertBefore === "function" && row3.firstChild) {
+        row3.insertBefore(bar, row3.firstChild);
+      } else {
+        mount.appendChild(bar);
+      }
+    }
+  } else if (bar && !bar.innerHTML) {
+    bar.innerHTML = _DIFF_FIND_BAR_HTML;
   }
   return bar;
 }
@@ -5148,6 +5174,13 @@ function handleSharedDiffKeydown(ev, navCtx = null) {
     }
   }
   return false;
+}
+
+if (typeof document !== "undefined") {
+  _ensureDiffFindBarEl();
+  if (typeof document.addEventListener === "function") {
+    document.addEventListener("DOMContentLoaded", _ensureDiffFindBarEl);
+  }
 }
 
 (function (globalScope) {
@@ -7554,7 +7587,7 @@ function renderHeaderPrActions(detail, ms, drafts) {
       ? `<button id="headerReopenPrBtn" class="small" title="Reopen this pull request on GitHub (Alt+Shift+C)" onclick="setActivePrState('open')">↺ Reopen</button>`
       : "");
   bar.innerHTML = `
-    <span class="mono" title="${esc(s.repo_full_name)}#${s.number}" style="font-size:12.5px; font-weight:700; color:var(--blue); max-width:240px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${esc(s.repo_full_name)}#${s.number}</span>
+    <span class="mono" title="${esc(s.repo_full_name)}#${s.number}" style="font-size:12.5px; font-weight:700; color:var(--blue); max-width:170px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${esc(s.repo_full_name)}#${s.number}</span>
     ${ms.badgeHtml}
     ${numDrafts ? `<button id="headerSubmitPendingReviewBtn" class="small primary submit-pending-review-btn" onclick="submitPendingReview()">Submit Review (${numDrafts})</button>` : ""}
     ${mergeHtml}
