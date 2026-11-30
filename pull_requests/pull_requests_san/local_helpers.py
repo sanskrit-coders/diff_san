@@ -200,6 +200,8 @@ def find_free_port(preferred: int = 8770) -> int:
   """Return ``preferred`` if bindable on localhost, otherwise the next available port."""
   for port in [preferred, *range(preferred + 1, preferred + 30), 0]:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+      if sys.platform != "win32":
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
       try:
         s.bind(("127.0.0.1", port))
         return s.getsockname()[1]

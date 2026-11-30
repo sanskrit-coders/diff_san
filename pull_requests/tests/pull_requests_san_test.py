@@ -673,6 +673,87 @@ def test_parse_patch_hunks_aligns_multiedits_and_edge_cases():
   assert any(any(s["op"] == "ins" and "newword" in s["text"] for s in r["segments"]) for r in reflow_h.inline_rows)
   assert any(r["segments"] and any(s["op"] == "eq" and "zeta" in s["text"] for s in r["segments"]) for r in reflow_h.inline_rows)
 
+  # Long paragraph split across multi-line footnote context gap (>3 rows / >80 chars) bridges cleanly instead of deleting/inserting the whole paragraph
+  split_patch = (
+    "@@ -50,5 +52,14 @@\n"
+    "-केशवीयाः[^7_1_1] - प्रशस्त-केशवत्व-स्वभावेन जिताः । महा-चातुर्यम् इदं प्राप्ताः - 'विधिर् आवृणो[^7_1_1]द्' इत्य् उक्ताऽऽकस्मिक-भगवत्-कृपा वा । 'माधव इत्य् एतद् एवावलम्ब्ये'त्य् उक्तोक्ति-मात्रं वा, स्वेन प्राप्तं फलं स्व-सम्बन्धिनो ऽपि यथा प्राप्नुयुस् तथाविधं फलं वा । महा-चातुर्यम् - महच्-चातुर्यं यस्येति वा । अतिशयित-[[चातुयं|चातुर्यं]] प्राप्ता इत्य् अर्थः । स्वेन सम्पादितं चेत् सावधिर् भवेत् । अस्माकं श्रीः समृद्धा भवति आः ॥ १ ॥\n"
+    "+केशवीयाः[^7_1_1]---प्रशस्त-केशवत्व-स्वभावेन जिताः ।\n"
+    "+\n"
+    " \n"
+    " [^7_1_1]: केशव इत्यत्र, हन्त्यर्थाद् वधेः 'अन्येभ्यो ऽपि दृश्यते' इति डः । पृषोदरादित्वात् 'केशिन्' शब्दे इकारस्याकारो नकार-लोपश् च' इति टीकासर्वस्वे ।\n"
+    " [^7_1_2]: हरिवंशे कः = ब्रह्मा, ईशो रुद्रः, द्वाव् अपि परमात्मनो ऽङ्गाद् उत्पन्नौ, तस्मात् केशव इति परमात्मोच्यते ।\n"
+    " \n"
+    "+[[P317]]\n"
+    "+\n"
+    "+महा-चातुर्यम् इदं प्राप्ताः - 'विधिर् आवृणो(स॰ २.७.६)द्' इत्य् उक्ताऽऽकस्मिक-भगवत्-कृपा वा । 'माधव इत्य् एतद् एवावलम्ब्ये'त्य् उक्तोक्ति-मात्रं वा, स्वेन प्राप्तं फलं स्व-सम्बन्धिनो ऽपि यथा प्राप्नुयुस् तथाविधं फलं वा । महा-चातुर्यम् - महच्-चातुर्यं यस्येति वा । अतिशयित-चातुर्यं प्राप्ता इत्य् अर्थः । स्वेन सम्पादितं चेत् सावधिर् भवेत् । अस्माकं श्रीः समृद्धा भवति आः ॥ १ ॥\n"
+    "+\n"
+    "+[^7_1_3]: नारायणः, ।\n"
+    "+[^7_1_4_Star]: उपाकर्मणि द्वितीयदिवसे सहस्र-गायत्री-जपः इति विधिः ।\n"
+  )
+  for mode in ("word", "grapheme"):
+    split_h = parse_patch_hunks(split_patch, char_diff_mode=mode)[0]
+    assert any(
+      any(s["op"] == "eq" and "महा-चातुर्यम् इदं प्राप्ताः" in s["text"] for s in r["segments"])
+      for r in split_h.inline_rows
+    )
+    assert any(
+      r["kind"] == "add" and any(s["op"] == "ins" and "[^7_1_1]: केशव इत्यत्र" in s["text"] for s in r["segments"])
+      for r in split_h.inline_rows
+    )
+    assert not any(
+      any(s["op"] == "del" and len(s["text"]) > 160 for s in r["segments"])
+      for r in split_h.inline_rows
+    )
+  # Separate unrelated <details> blocks across multi-line boundaries never bridge falsely
+  sep_patch = (
+    "@@ -1,9 +1,9 @@\n"
+    "-alpha one two three four\n"
+    "+alpha ONE two three four\n"
+    " \n"
+    " </details>\n"
+    " \n"
+    " <details><summary>हिन्दी - १</summary>\n"
+    " \n"
+    "-beta five six seven eight\n"
+    "+beta FIVE six seven eight\n"
+  )
+  sep_h = parse_patch_hunks(sep_patch, char_diff_mode="word")[0]
+  assert any(r["kind"] == "context" and "</details>" in (r["segments"][0]["text"] if r["segments"] else "") for r in sep_h.inline_rows)
+
+  if shutil.which("node"):
+    import json as _json
+    from pull_requests_san.diff import build_full_file_hunk
+
+    eng_path = Path(__file__).resolve().parents[1] / "pull_requests_san" / "assets" / "diff_engine.js"
+    old_lines = [ln[1:] for ln in split_patch.splitlines()[1:] if not ln.startswith("+")]
+    new_lines = [ln[1:] for ln in split_patch.splitlines()[1:] if not ln.startswith("-")]
+    base_txt = "\n".join(old_lines) + "\n"
+    head_txt = "\n".join(new_lines) + "\n"
+    js_script = (
+      "const fs=require('fs'),vm=require('vm');\n"
+      "const c={console}; vm.createContext(c); vm.runInContext(fs.readFileSync("
+      + _json.dumps(str(eng_path))
+      + ",'utf8'), c);\n"
+      "const p="
+      + _json.dumps(split_patch)
+      + ", b="
+      + _json.dumps(base_txt)
+      + ", h="
+      + _json.dumps(head_txt)
+      + ";\n"
+      "const out={};\n"
+      "for (const m of ['word','grapheme']){\n"
+      "  out['p_'+m]=c.DiffSanEngine.parsePatchHunks(p,{charDiffMode:m})[0].inline_rows;\n"
+      "  out['f_'+m]=c.DiffSanEngine.buildFullFileHunk(b,h,{charDiffMode:m}).inline_rows;\n"
+      "}\n"
+      "console.log(JSON.stringify(out));\n"
+    )
+    res = subprocess.run(["node", "-e", js_script], capture_output=True, text=True, check=True)
+    js_res = _json.loads(res.stdout)
+    for m in ("word", "grapheme"):
+      assert parse_patch_hunks(split_patch, char_diff_mode=m)[0].inline_rows == js_res[f"p_{m}"]
+      assert build_full_file_hunk(base_txt, head_txt, char_diff_mode=m).inline_rows == js_res[f"f_{m}"]
+
 
 def test_parse_full_diff_by_file_handles_quoted_and_space_paths():
   raw = (
@@ -1940,6 +2021,13 @@ def test_frontend_js_renders_char_diffs_and_comments(tmp_path: Path):
     "  const bHunk = eng.buildFullFileHunk(bridgeOld, bridgeNew, { charDiffMode: 'word' });\n"
     "  const keptLine8 = bHunk.inline_rows.find(r => (r.segments || []).some(s => s.op === 'eq' && (s.text || '').includes('तर्हि पुनः कृत्यांशः कः')));\n"
     "  if (!keptLine8) throw new Error('Intervening short context + newlines broke word diff match on long paragraph: ' + JSON.stringify(bHunk.inline_rows));\n"
+    "  const fnSplitOld = \"केशवीयाः[^7_1_1] - प्रशस्त-केशवत्व-स्वभावेन जिताः । महा-चातुर्यम् इदं प्राप्ताः - 'विधिर् आवृणो[^7_1_1]द्' इत्य् उक्ताऽऽकस्मिक-भगवत्-कृपा वा । 'माधव इत्य् एतद् एवावलम्ब्ये'त्य् उक्तोक्ति-मात्रं वा, स्वेन प्राप्तं फलं स्व-सम्बन्धिनो ऽपि यथा प्राप्नुयुस् तथाविधं फलं वा । महा-चातुर्यम् - महच्-चातुर्यं यस्येति वा । अतिशयित-[[चातुयं|चातुर्यं]] प्राप्ता इत्य् अर्थः ॥ १ ॥\\n\\n[^7_1_1]: केशव इत्यत्र, हन्त्यर्थाद् वधेः 'अन्येभ्यो ऽपि दृश्यते' इति डः ।\\n[^7_1_2]: हरिवंशे कः = ब्रह्मा, ईशो रुद्रः, द्वाव् अपि परमात्मनो ऽङ्गाद् उत्पन्नौ ।\\n\";\n"
+    "  const fnSplitNew = \"केशवीयाः[^7_1_1]---प्रशस्त-केशवत्व-स्वभावेन जिताः ।\\n\\n[^7_1_1]: केशव इत्यत्र, हन्त्यर्थाद् वधेः 'अन्येभ्यो ऽपि दृश्यते' इति डः ।\\n[^7_1_2]: हरिवंशे कः = ब्रह्मा, ईशो रुद्रः, द्वाव् अपि परमात्मनो ऽङ्गाद् उत्पन्नौ ।\\n\\n[[P317]]\\n\\nमहा-चातुर्यम् इदं प्राप्ताः - 'विधिर् आवृणो(स॰ २.७.६)द्' इत्य् उक्ताऽऽकस्मिक-भगवत्-कृपा वा । 'माधव इत्य् एतद् एवावलम्ब्ये'त्य् उक्तोक्ति-मात्रं वा, स्वेन प्राप्तं फलं स्व-सम्बन्धिनो ऽपि यथा प्राप्नुयुस् तथाविधं फलं वा । महा-चातुर्यम् - महच्-चातुर्यं यस्येति वा । अतिशयित-चातुर्यं प्राप्ता इत्य् अर्थः ॥ १ ॥\\n\\n[^7_1_4_Star]: उपाकर्मणि इति विधिः ।\\n\";\n"
+    "  const fnHunk = eng.buildFullFileHunk(fnSplitOld, fnSplitNew, { charDiffMode: 'word' });\n"
+    "  const keptMaha = fnHunk.inline_rows.find(r => (r.segments || []).some(s => s.op === 'eq' && (s.text || '').includes('महा-चातुर्यम् इदं प्राप्ताः')));\n"
+    "  const hasFnIns = fnHunk.inline_rows.some(r => r.kind === 'add' && (r.segments || []).some(s => s.op === 'ins' && (s.text || '').includes('[^7_1_1]: केशव')));\n"
+    "  const hasBigDel = fnHunk.inline_rows.some(r => (r.segments || []).some(s => s.op === 'del' && (s.text || '').length > 100 && (s.text || '').includes('महा-चातुर्यम्')));\n"
+    "  if (!keptMaha || !hasFnIns || hasBigDel) throw new Error('Footnote-split bridge failed in JS engine: ' + JSON.stringify(fnHunk.inline_rows));\n"
     "  // Sticky header PR action bar mirrors Merge PR & Close PR buttons, and both pending + submitted comments support inline Edit\n"
     "  if (!elems['headerPrActions'].innerHTML.includes('id=\"headerMergePrBtn\"') || !elems['headerPrActions'].innerHTML.includes('id=\"headerClosePrBtn\"')) {\n"
     "    throw new Error('Header sticky Merge/Close PR buttons missing: ' + elems['headerPrActions'].innerHTML);\n"
@@ -2326,6 +2414,7 @@ def test_kill_other_server_instances_and_main_lifecycle(tmp_path: Path, monkeypa
   th = _threading.Thread(target=httpd.serve_forever, daemon=True)
   th.start()
   try:
+    assert local_helpers.find_free_port(httpd.server_address[1]) != httpd.server_address[1]
     reuse_calls: list[str] = []
     with monkeypatch.context() as mp:
       mp.setenv("DIFF_SAN_SERVER_REGISTRY_DIR", str(tmp_path / "pr_reg_live"))

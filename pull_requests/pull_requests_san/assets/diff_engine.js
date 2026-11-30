@@ -69,6 +69,12 @@
     return [pref, suff];
   }
 
+  function _tokMatchWeight(tok) {
+    if (!tok) return 0;
+    if (tok.includes("\n")) return 10;
+    return !tok.trim() ? 1 : 100;
+  }
+
   function _lcsMatchesDp(a, aStart, aEnd, b, bStart, bEnd) {
     const m = aEnd - aStart;
     const n = bEnd - bStart;
@@ -76,11 +82,12 @@
     const dp = new Int32Array((m + 1) * stride);
     for (let i = m - 1; i >= 0; i--) {
       const aVal = a[aStart + i];
+      const w = _tokMatchWeight(aVal);
       const rowOff = i * stride;
       const nextOff = (i + 1) * stride;
       for (let j = n - 1; j >= 0; j--) {
         if (aVal === b[bStart + j]) {
-          dp[rowOff + j] = 1 + dp[nextOff + j + 1];
+          dp[rowOff + j] = w + dp[nextOff + j + 1];
         } else {
           const down = dp[nextOff + j];
           const right = dp[rowOff + j + 1];
@@ -254,22 +261,109 @@
     return cleaned || PUNCT_KEY;
   }
 
+  function _contiguousMatchesTotal(a, b) {
+    const la = a.length;
+    const lb = b.length;
+    if (!la || !lb) return 0;
+    const b2j = new Map();
+    for (let j = 0; j < lb; j++) {
+      const ch = b[j];
+      let arr = b2j.get(ch);
+      if (!arr) { arr = []; b2j.set(ch, arr); }
+      arr.push(j);
+    }
+    const queue = [[0, la, 0, lb]];
+    let matches = 0;
+    while (queue.length) {
+      const [alo, ahi, blo, bhi] = queue.pop();
+      let bestI = alo;
+      let bestJ = blo;
+      let bestSize = 0;
+      let j2len = new Map();
+      for (let i = alo; i < ahi; i++) {
+        const newJ2len = new Map();
+        const jList = b2j.get(a[i]);
+        if (jList) {
+          for (let idx = 0; idx < jList.length; idx++) {
+            const j = jList[idx];
+            if (j < blo) continue;
+            if (j >= bhi) break;
+            const k = (j2len.get(j - 1) || 0) + 1;
+            newJ2len.set(j, k);
+            if (k > bestSize) {
+              bestI = i - k + 1;
+              bestJ = j - k + 1;
+              bestSize = k;
+            }
+          }
+        }
+        j2len = newJ2len;
+      }
+      if (bestSize > 0) {
+        matches += bestSize;
+        if (alo < bestI && blo < bestJ) queue.push([alo, bestI, blo, bestJ]);
+        if (bestI + bestSize < ahi && bestJ + bestSize < bhi) {
+          queue.push([bestI + bestSize, ahi, bestJ + bestSize, bhi]);
+        }
+      }
+    }
+    return matches;
+  }
+
   function _lineSimilarity(a, b) {
     const sA = String(a || "");
     const sB = String(b || "");
     if (!sA.trim() && !sB.trim()) return sA === sB ? 0.08 : 0.04;
     if (!sA.trim() || !sB.trim()) return 0.0;
     if (sA === sB) return 1.0;
-    const ca = Array.from(sA.slice(0, 800));
-    const cb = Array.from(sB.slice(0, 800));
+    const ca = Array.from(sA).slice(0, 1500);
+    const cb = Array.from(sB).slice(0, 1500);
     const total = ca.length + cb.length;
     if (!total) return 1.0;
-    const ops = sequenceOpcodes(ca, cb);
-    let matches = 0;
-    for (const [tag, i1, i2] of ops) {
-      if (tag === "equal") matches += (i2 - i1);
+    return (2.0 * _contiguousMatchesTotal(ca, cb)) / total;
+  }
+
+  function _coalesceWordChunks(chunks) {
+    let out = chunks.slice();
+    let changed = true;
+    while (changed && out.length >= 3) {
+      changed = false;
+      const nxtOut = [];
+      let idx = 0;
+      while (idx < out.length) {
+        const [tag, lp, rp] = out[idx];
+        if (
+          tag === "equal" &&
+          !lp.includes("\n") &&
+          !rp.includes("\n") &&
+          nxtOut.length &&
+          nxtOut[nxtOut.length - 1][0] !== "equal" &&
+          idx + 1 < out.length &&
+          out[idx + 1][0] !== "equal"
+        ) {
+          const prev = nxtOut[nxtOut.length - 1];
+          const nxt = out[idx + 1];
+          const isWs = !lp.trim() && !rp.trim();
+          const isCrossNlNoise =
+            lp.trim().length <= 8 &&
+            rp.trim().length <= 8 &&
+            (prev[1].trim().includes("\n") || prev[2].trim().includes("\n")) &&
+            (nxt[1].trim().includes("\n") || nxt[2].trim().includes("\n")) &&
+            Math.min(prev[1].trim().length, prev[2].trim().length) >= 10 &&
+            Math.min(nxt[1].trim().length, nxt[2].trim().length) >= 4;
+          if (isWs || isCrossNlNoise) {
+            nxtOut[nxtOut.length - 1] = ["replace", prev[1] + lp + nxt[1], prev[2] + rp + nxt[2]];
+            idx += 2;
+            changed = true;
+            continue;
+          }
+        }
+        nxtOut.push([tag, lp, rp]);
+        idx += 1;
+      }
+      out = nxtOut;
     }
-    return (2.0 * matches) / total;
+    return out;
   }
 
   function _diffRawTokens(lhs, rhs, mode = "grapheme", ignorePunct = false) {
@@ -305,31 +399,7 @@
       chunks.push(["equal", lhsToks.slice(lhsEnd).join(""), rhsToks.slice(rhsEnd).join("")]);
     }
     if (mode === "word" && chunks.length >= 3) {
-      const cleaned = [];
-      let idx = 0;
-      while (idx < chunks.length) {
-        const [tag, lp, rp] = chunks[idx];
-        if (
-          tag === "equal" &&
-          !lp.includes("\n") &&
-          !rp.includes("\n") &&
-          !lp.trim() &&
-          !rp.trim() &&
-          cleaned.length &&
-          cleaned[cleaned.length - 1][0] !== "equal" &&
-          idx + 1 < chunks.length &&
-          chunks[idx + 1][0] !== "equal"
-        ) {
-          const prev = cleaned[cleaned.length - 1];
-          const nxt = chunks[idx + 1];
-          cleaned[cleaned.length - 1] = ["replace", prev[1] + lp + nxt[1], prev[2] + rp + nxt[2]];
-          idx += 2;
-        } else {
-          cleaned.push([tag, lp, rp]);
-          idx += 1;
-        }
-      }
-      return cleaned;
+      return _coalesceWordChunks(chunks);
     }
     return chunks;
   }
@@ -823,13 +893,47 @@
     }
   }
 
+  function _isStructuralContextBoundary(text) {
+    const s = String(text || "").trim().toLowerCase();
+    if (!s) return false;
+    return s.includes("</details") || s.includes("<details") || s.includes("<div") || s.includes("</div>") || s.startsWith("#");
+  }
+
+  function _directionHasShingleOverlap(src, srcOther, dst, dstOther, width = 20, step = 6) {
+    if (src.length < width || dst.length < width) return false;
+    let hits = 0;
+    for (let pos = 0; pos <= src.length - width; pos += step) {
+      const sub = src.slice(pos, pos + width);
+      if (sub.trim().length < 12) continue;
+      if (!srcOther.includes(sub) && !dstOther.includes(sub) && dst.includes(sub)) {
+        hits += 1;
+        if (hits >= 2) return true;
+      }
+    }
+    return false;
+  }
+
+  function _hasMovedTextAcrossGap(beforeRows, afterRows) {
+    const bLeft = beforeRows.filter(r => r.left_text != null).map(r => r.left_text).join("\n");
+    const bRight = beforeRows.filter(r => r.right_text != null).map(r => r.right_text).join("\n");
+    const aLeft = afterRows.filter(r => r.left_text != null).map(r => r.left_text).join("\n");
+    const aRight = afterRows.filter(r => r.right_text != null).map(r => r.right_text).join("\n");
+    return (
+      _directionHasShingleOverlap(bLeft, bRight, aRight, aLeft) ||
+      _directionHasShingleOverlap(bRight, bLeft, aLeft, aRight)
+    );
+  }
+
   function _canBridgeInlineContext(rows, startIdx, islandStart) {
     const n = rows.length;
     let k = startIdx;
     let nonWsChars = 0;
+    let hasBoundary = false;
     while (k < n && rows[k].kind === "context") {
-      nonWsChars += String(rows[k].left_text || "").trim().length;
-      if ((k - startIdx + 1) > 3 || nonWsChars > 80) return -1;
+      const lineTxt = String(rows[k].left_text || "");
+      nonWsChars += lineTxt.trim().length;
+      if (_isStructuralContextBoundary(lineTxt)) hasBoundary = true;
+      if ((k - startIdx + 1) > 16 || nonWsChars > 800) return -1;
       k += 1;
     }
     if (k >= n || k === startIdx || (k - islandStart) > 160) return -1;
@@ -838,7 +942,23 @@
       totalChars += String(rows[p].left_text || rows[p].right_text || "").length;
       if (totalChars > 32000) return -1;
     }
-    return k;
+    const gapLen = k - startIdx;
+    if (gapLen <= 3 && nonWsChars <= 80) return k;
+    if (hasBoundary) return -1;
+
+    let afterEnd = k;
+    let afterChars = totalChars;
+    while (afterEnd < n && (afterEnd - k) < 24 && (afterEnd - islandStart) <= 160) {
+      const row = rows[afterEnd];
+      if (row.kind === "context" && String(row.left_text || "").trim() !== "") break;
+      afterChars += String(row.left_text || row.right_text || "").length;
+      if (afterChars > 32000) break;
+      afterEnd += 1;
+    }
+    if (afterEnd > k && _hasMovedTextAcrossGap(rows.slice(islandStart, startIdx), rows.slice(k, afterEnd))) {
+      return k;
+    }
+    return -1;
   }
 
   function buildInlineFlowRows(rows, { charDiffMode = "grapheme", normalize = "none", ignorePunct = false } = {}) {

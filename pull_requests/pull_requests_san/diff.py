@@ -91,6 +91,198 @@ def _tok_compare_key(tok: str) -> str:
   return cleaned if cleaned else _PUNCT_KEY
 
 
+def _tok_match_weight(tok: str) -> int:
+  if not tok:
+    return 0
+  if "\n" in tok:
+    return 10
+  return 1 if not tok.strip() else 100
+
+
+def _lcs_matches_dp(a: list[str], a_start: int, a_end: int, b: list[str], b_start: int, b_end: int) -> list[tuple[int, int]]:
+  m = a_end - a_start
+  n = b_end - b_start
+  stride = n + 1
+  dp = [0] * ((m + 1) * stride)
+  for i in range(m - 1, -1, -1):
+    a_val = a[a_start + i]
+    w = _tok_match_weight(a_val)
+    row_off = i * stride
+    next_off = (i + 1) * stride
+    for j in range(n - 1, -1, -1):
+      if a_val == b[b_start + j]:
+        dp[row_off + j] = w + dp[next_off + j + 1]
+      else:
+        down = dp[next_off + j]
+        right = dp[row_off + j + 1]
+        dp[row_off + j] = down if down >= right else right
+  matches: list[tuple[int, int]] = []
+  i = 0
+  j = 0
+  while i < m and j < n:
+    if a[a_start + i] == b[b_start + j]:
+      matches.append((a_start + i, b_start + j))
+      i += 1
+      j += 1
+    elif dp[(i + 1) * stride + j] >= dp[i * stride + j + 1]:
+      i += 1
+    else:
+      j += 1
+  return matches
+
+
+def _unique_anchor_matches(a: list[str], a_start: int, a_end: int, b: list[str], b_start: int, b_end: int) -> list[tuple[int, int]]:
+  from bisect import bisect_left
+
+  a_counts: dict[str, int] = {}
+  a_pos: dict[str, int] = {}
+  for i in range(a_start, a_end):
+    k = a[i]
+    a_counts[k] = a_counts.get(k, 0) + 1
+    a_pos[k] = i
+  b_counts: dict[str, int] = {}
+  b_pos: dict[str, int] = {}
+  for j in range(b_start, b_end):
+    k = b[j]
+    b_counts[k] = b_counts.get(k, 0) + 1
+    b_pos[k] = j
+  cands = [(a_pos[k], b_pos[k]) for k, cnt in a_counts.items() if cnt == 1 and b_counts.get(k) == 1]
+  if not cands:
+    return []
+  cands.sort(key=lambda x: x[0])
+  tails: list[int] = []
+  tail_cands: list[int] = []
+  prev = [-1] * len(cands)
+  for idx, (_, b_idx) in enumerate(cands):
+    lo = bisect_left(tails, b_idx)
+    if lo == len(tails):
+      tails.append(b_idx)
+      tail_cands.append(idx)
+    else:
+      tails[lo] = b_idx
+      tail_cands[lo] = idx
+    if lo > 0:
+      prev[idx] = tail_cands[lo - 1]
+  lis: list[tuple[int, int]] = []
+  cur = tail_cands[-1]
+  while cur != -1:
+    lis.append(cands[cur])
+    cur = prev[cur]
+  lis.reverse()
+  return lis
+
+
+def _collect_matches_range(
+  a: list[str],
+  a_start: int,
+  a_end: int,
+  b: list[str],
+  b_start: int,
+  b_end: int,
+  out: list[tuple[int, int]],
+) -> None:
+  while a_start < a_end and b_start < b_end and a[a_start] == b[b_start]:
+    out.append((a_start, b_start))
+    a_start += 1
+    b_start += 1
+  tail: list[tuple[int, int]] = []
+  while a_end > a_start and b_end > b_start and a[a_end - 1] == b[b_end - 1]:
+    a_end -= 1
+    b_end -= 1
+    tail.append((a_end, b_end))
+  m = a_end - a_start
+  n = b_end - b_start
+  if m > 0 and n > 0:
+    if m * n <= 160_000:
+      out.extend(_lcs_matches_dp(a, a_start, a_end, b, b_start, b_end))
+    else:
+      anchors = _unique_anchor_matches(a, a_start, a_end, b, b_start, b_end)
+      if anchors:
+        pa, pb = a_start, b_start
+        for ai, bi in anchors:
+          _collect_matches_range(a, pa, ai, b, pb, bi, out)
+          out.append((ai, bi))
+          pa, pb = ai + 1, bi + 1
+        _collect_matches_range(a, pa, a_end, b, pb, b_end, out)
+      else:
+        sm = difflib.SequenceMatcher(None, a[a_start:a_end], b[b_start:b_end], autojunk=False)
+        for ai, bi, ln in sm.get_matching_blocks():
+          for k in range(ln):
+            out.append((a_start + ai + k, b_start + bi + k))
+  out.extend(reversed(tail))
+
+
+def _sequence_opcodes(a: list[str], b: list[str]) -> list[tuple[str, int, int, int, int]]:
+  matches: list[tuple[int, int]] = []
+  _collect_matches_range(a, 0, len(a), b, 0, len(b), matches)
+  matches.append((len(a), len(b)))
+  opcodes: list[tuple[str, int, int, int, int]] = []
+  i = 0
+  j = 0
+  for ai, bi in matches:
+    tag = ""
+    if i < ai and j < bi:
+      tag = "replace"
+    elif i < ai:
+      tag = "delete"
+    elif j < bi:
+      tag = "insert"
+    if tag:
+      opcodes.append((tag, i, ai, j, bi))
+    i = ai
+    j = bi
+    if ai < len(a):
+      if opcodes and opcodes[-1][0] == "equal" and opcodes[-1][2] == ai and opcodes[-1][4] == bi:
+        prev_tag, pi1, _, pj1, _ = opcodes[-1]
+        opcodes[-1] = (prev_tag, pi1, ai + 1, pj1, bi + 1)
+      else:
+        opcodes.append(("equal", ai, ai + 1, bi, bi + 1))
+      i = ai + 1
+      j = bi + 1
+  return opcodes
+
+
+def _coalesce_word_chunks(chunks: list[tuple[str, str, str]]) -> list[tuple[str, str, str]]:
+  """Coalesce whitespace-only and cross-newline spurious short ``equal`` bridges in word mode."""
+  out = list(chunks)
+  changed = True
+  while changed and len(out) >= 3:
+    changed = False
+    nxt_out: list[tuple[str, str, str]] = []
+    idx = 0
+    while idx < len(out):
+      tag, lp, rp = out[idx]
+      if (
+        tag == "equal"
+        and "\n" not in lp
+        and "\n" not in rp
+        and nxt_out
+        and nxt_out[-1][0] != "equal"
+        and idx + 1 < len(out)
+        and out[idx + 1][0] != "equal"
+      ):
+        _, pl, pr = nxt_out[-1]
+        _, nl, nr = out[idx + 1]
+        is_ws = not lp.strip() and not rp.strip()
+        is_cross_nl_noise = (
+          len(lp.strip()) <= 8
+          and len(rp.strip()) <= 8
+          and ("\n" in pl.strip() or "\n" in pr.strip())
+          and ("\n" in nl.strip() or "\n" in nr.strip())
+          and min(len(pl.strip()), len(pr.strip())) >= 10
+          and min(len(nl.strip()), len(nr.strip())) >= 4
+        )
+        if is_ws or is_cross_nl_noise:
+          nxt_out[-1] = ("replace", pl + lp + nl, pr + rp + nr)
+          idx += 2
+          changed = True
+          continue
+      nxt_out.append((tag, lp, rp))
+      idx += 1
+    out = nxt_out
+  return out
+
+
 def _diff_raw_tokens(
   lhs: str,
   rhs: str,
@@ -115,8 +307,7 @@ def _diff_raw_tokens(
   if len(lhs_mid) * len(rhs_mid) > 4_000_000:
     chunks.append(("replace", "".join(lhs_mid), "".join(rhs_mid)))
   elif lhs_mid or rhs_mid:
-    sm = difflib.SequenceMatcher(None, lhs_mid_k, rhs_mid_k, autojunk=False)
-    for tag, i1, i2, j1, j2 in sm.get_opcodes():
+    for tag, i1, i2, j1, j2 in _sequence_opcodes(lhs_mid_k, rhs_mid_k):
       l_part = "".join(lhs_mid[i1:i2])
       r_part = "".join(rhs_mid[j1:j2])
       chunks.append((tag, l_part, r_part))
@@ -124,29 +315,7 @@ def _diff_raw_tokens(
   if suff:
     chunks.append(("equal", "".join(lhs_toks[len(lhs_toks) - suff :]), "".join(rhs_toks[len(rhs_toks) - suff :])))
   if mode == "word" and len(chunks) >= 3:
-    cleaned: list[tuple[str, str, str]] = []
-    idx = 0
-    while idx < len(chunks):
-      tag, lp, rp = chunks[idx]
-      if (
-        tag == "equal"
-        and "\n" not in lp
-        and "\n" not in rp
-        and not lp.strip()
-        and not rp.strip()
-        and cleaned
-        and cleaned[-1][0] != "equal"
-        and idx + 1 < len(chunks)
-        and chunks[idx + 1][0] != "equal"
-      ):
-        _, pl, pr = cleaned[-1]
-        _, nl, nr = chunks[idx + 1]
-        cleaned[-1] = ("replace", pl + lp + nl, pr + rp + nr)
-        idx += 2
-      else:
-        cleaned.append((tag, lp, rp))
-        idx += 1
-    chunks = cleaned
+    chunks = _coalesce_word_chunks(chunks)
   return chunks
 
 
@@ -696,24 +865,88 @@ def _annotate_word_sub_segments(
           _annotate_pair_sub_segments(ds, a_run[best_idx], normalize=normalize, ignore_punct=ignore_punct)
 
 
+def _is_structural_context_boundary(text: str) -> bool:
+  s = text.strip().lower()
+  if not s:
+    return False
+  return "</details" in s or "<details" in s or "<div" in s or "</div>" in s or s.startswith("#")
+
+
+def _direction_has_shingle_overlap(
+  src: str,
+  src_other: str,
+  dst: str,
+  dst_other: str,
+  *,
+  width: int = 20,
+  step: int = 6,
+) -> bool:
+  if len(src) < width or len(dst) < width:
+    return False
+  hits = 0
+  for pos in range(0, len(src) - width + 1, step):
+    sub = src[pos : pos + width]
+    if len(sub.strip()) < 12:
+      continue
+    if sub not in src_other and sub not in dst_other and sub in dst:
+      hits += 1
+      if hits >= 2:
+        return True
+  return False
+
+
+def _has_moved_text_across_gap(before_rows: list[AlignedDiffRow], after_rows: list[AlignedDiffRow]) -> bool:
+  """Return True when unmatched deletions/insertions on opposite sides share moved multi-word text."""
+  b_left = "\n".join(r.left_text for r in before_rows if r.left_text is not None)
+  b_right = "\n".join(r.right_text for r in before_rows if r.right_text is not None)
+  a_left = "\n".join(r.left_text for r in after_rows if r.left_text is not None)
+  a_right = "\n".join(r.right_text for r in after_rows if r.right_text is not None)
+  return _direction_has_shingle_overlap(b_left, b_right, a_right, a_left) or _direction_has_shingle_overlap(
+    b_right, b_left, a_left, a_right
+  )
+
+
 def _can_bridge_inline_context(rows: list[AlignedDiffRow], start_idx: int, island_start: int) -> int:
-  """Return end index after a short context gap if bridging inside one inline island, else -1."""
+  """Return end index after a context gap if bridging inside one inline island, else -1."""
   n = len(rows)
   k = start_idx
   non_ws_chars = 0
+  has_boundary = False
   while k < n and rows[k].kind == "context":
-    non_ws_chars += len((rows[k].left_text or "").strip())
-    if (k - start_idx + 1) > 3 or non_ws_chars > 80:
+    line_txt = rows[k].left_text or ""
+    non_ws_chars += len(line_txt.strip())
+    if _is_structural_context_boundary(line_txt):
+      has_boundary = True
+    if (k - start_idx + 1) > 16 or non_ws_chars > 800:
       return -1
     k += 1
   if k >= n or k == start_idx or (k - island_start) > 160:
     return -1
   total_chars = 0
   for p in range(island_start, k):
-    total_chars += len((rows[p].left_text or rows[p].right_text or ""))
+    total_chars += len(rows[p].left_text or rows[p].right_text or "")
     if total_chars > 32000:
       return -1
-  return k
+
+  gap_len = k - start_idx
+  if gap_len <= 3 and non_ws_chars <= 80:
+    return k
+  if has_boundary:
+    return -1
+
+  after_end = k
+  after_chars = total_chars
+  while after_end < n and (after_end - k) < 24 and (after_end - island_start) <= 160:
+    row = rows[after_end]
+    if row.kind == "context" and (row.left_text or "").strip() != "":
+      break
+    after_chars += len(row.left_text or row.right_text or "")
+    if after_chars > 32000:
+      break
+    after_end += 1
+  if after_end > k and _has_moved_text_across_gap(rows[island_start:start_idx], rows[k:after_end]):
+    return k
+  return -1
 
 
 def build_inline_flow_rows(
