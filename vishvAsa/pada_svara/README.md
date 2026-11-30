@@ -1,6 +1,6 @@
 # pada_svara
 
-A FastAPI-backed local web GUI and scanner for reviewing Sanskrit Vedic accent fix suggestions (`[[OLD|NEW]]`) alongside aligned `विश्वास-प्रस्तुतिः`, `मूलम्`, and `पद-पाठः` blocks across `vishvAsa` Markdown corpora.
+A FastAPI-backed local web GUI and scanner for reviewing Sanskrit Vedic accent fix suggestions (`[[OLD|NEW]]`) alongside aligned `विश्वास-प्रस्तुतिः` and `पद-पाठः` blocks across `vishvAsa` Markdown corpora.
 
 ## Installation
 
@@ -31,7 +31,7 @@ Useful options:
 ## Screenshots
 
 ### Suggestion Review Overview & Collapsed Large-Font Preview
-Aligned `विश्वास-प्रस्तुतिः`, collapsible `मूलम्`, `पद-पाठः (यान्त्रिकः)` context lines, GoldenDict prātipadika lookup pills, and large `--dev-font-size` correction preview on collapsed cards.
+Aligned `विश्वास-प्रस्तुतिः`, `पद-पाठः (यान्त्रिकः)` context lines, GoldenDict prātipadika lookup pills, and large `--dev-font-size` correction preview on collapsed cards.
 
 ![Pada Svara Review Overview](https://raw.githubusercontent.com/sanskrit-coders/diff_san/master/vishvAsa/pada_svara/docs/screenshots/pending_review_overview.png)
 
@@ -47,7 +47,7 @@ Inspect per-file unified git diffs directly from the review workspace before run
 
 ## Features
 
-- **Aligned three-layer context**: Renders `विश्वास-प्रस्तुतिः` with active/inactive `[[OLD|NEW]]` diffs, collapsible `मूलम्`, and paired or embedded `पद-पाठः` provenance bullets (`±n` configurable context lines).
+- **Aligned context**: Renders `विश्वास-प्रस्तुतिः` with active/inactive `[[OLD|NEW]]` diffs and paired or embedded `पद-पाठः` provenance bullets (`±n` configurable context lines).
 - **Zero-clutter `Pending` queue**: Excludes items carrying `!!` comments from the `Pending` filter (`Alt+U`) into a dedicated `With !!` queue (`Alt+W`).
 - **Keyboard-first review**: `Alt+1` (Accept), `Alt+2` (Reject), `Alt+3` (Focus feedback), `Enter` (Submit), `Ctrl+Enter` (Accept + Submit), `←`/`→` (Collapse/Expand card), `Ctrl+Z` (Undo), and `Ctrl+R` (Rescan directory after external edits).
 - **Vedic dictionary, Aṣṭādhyāyī & IDE links**: One-click GoldenDict prātipadika/stem lookup chips, automatic `ashtadhyayi.com/sutraani/<a>/<p>/<n>` links for Pāṇini sūtra references (`पा॰ ...` / `पा.सू. ...`, ignoring Vedic verse numbers), and IntelliJ IDEA `--line` navigation for `विश्वास-प्रस्तुतिः`, `पद-पाठः`, and host include files.

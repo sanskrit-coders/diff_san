@@ -835,14 +835,31 @@ def test_review_gui_embedded_js_syntax(tmp_path: Path):
   + '  if (!deepTreeOut.includes(\'<span class="file-tree-label">vedAH_yajuH/static/01/001/</span>\') || !deepTreeOut.includes(">vishvAsa-prastutiH/01_agnim.md</a>") || !deepTreeOut.includes(">sarvASh_TIkAH/01_agnim.md</a>") || (deepTreeOut.match(/class="card-tree-leaf"/g) || []).length !== 2) {\n'
   + '    throw new Error("Deep shared path did not render 2-leaf tree: " + deepTreeOut);\n'
   + '  }\n'
-  + '  const disjointOut = renderOneCardHtml(Object.assign({}, data.items[0], {\n'
-  + '    rel_path: "repoA/01.md",\n'
+  + '  const crossRepoOut = renderOneCardHtml(Object.assign({}, data.items[0], {\n'
+  + '    vp_file: "/home/vvasuki/gitland/vishvAsa/vedAH_yajuH/static/taittirIyam/sArasvata-vibhAgaH/AraNyakam/Rk/vishvAsa-prastutiH/04_pitR-medhAdi/10_navamI-kRtyam/01_A_rohatAyur_jarasa~N.md",\n'
+  + '    display_file: "/home/vvasuki/gitland/vishvAsa/vedAH_yajuH/static/taittirIyam/sArasvata-vibhAgaH/AraNyakam/Rk/vishvAsa-prastutiH/04_pitR-medhAdi/10_navamI-kRtyam/01_A_rohatAyur_jarasa~N.md",\n'
+  + '    pp_file: "/home/vvasuki/gitland/vishvAsa/vedAH_Rk/static/shAkalam/saMhitA/sarvASh_TIkAH/10/018/06_A_rohatAyurjarasaM.md",\n'
+  + '    rel_path: "vedAH_yajuH/static/taittirIyam/sArasvata-vibhAgaH/AraNyakam/Rk/vishvAsa-prastutiH/04_pitR-medhAdi/10_navamI-kRtyam/01_A_rohatAyur_jarasa~N.md",\n'
+  + '    mula_preview: "आ रोहतायुः ...",\n'
   + '    relevant_files: [\n'
-  + '      { path: "/a/01.md", vishvasa_rel: "repoA/01.md", role: "विश्वास-प्रस्तुतिः", git_status: "clean" },\n'
-  + '      { path: "/b/01.md", vishvasa_rel: "repoB/01.md", role: "सर्वाष् टीकाः / पद-पाठः", git_status: "clean" },\n'
+  + '      { path: "/home/vvasuki/gitland/vishvAsa/vedAH_yajuH/static/taittirIyam/sArasvata-vibhAgaH/AraNyakam/Rk/vishvAsa-prastutiH/04_pitR-medhAdi/10_navamI-kRtyam/01_A_rohatAyur_jarasa~N.md", vishvasa_rel: "vedAH_yajuH/static/taittirIyam/sArasvata-vibhAgaH/AraNyakam/Rk/vishvAsa-prastutiH/04_pitR-medhAdi/10_navamI-kRtyam/01_A_rohatAyur_jarasa~N.md", role: "विश्वास-प्रस्तुतिः", git_status: "clean" },\n'
+  + '      { path: "/home/vvasuki/gitland/vishvAsa/vedAH_Rk/static/shAkalam/saMhitA/sarvASh_TIkAH/10/018/06_A_rohatAyurjarasaM.md", vishvasa_rel: "vedAH_Rk/static/shAkalam/saMhitA/sarvASh_TIkAH/10/018/06_A_rohatAyurjarasaM.md", role: "सर्वाष् टीकाः / पद-पाठः", git_status: "clean" },\n'
   + '    ],\n'
   + '  }), 0, 0);\n'
-  + '  if (disjointOut.includes("card-file-tree")) throw new Error("Disjoint paths should not render card-file-tree: " + disjointOut);\n'
+  + '  if (!crossRepoOut.includes(\'class="file-tree-dir card-file-tree" open\') || !crossRepoOut.includes(\'<span class="file-tree-label">vishvAsa/</span>\') || !crossRepoOut.includes(">vedAH_yajuH/static/taittirIyam/sArasvata-vibhAgaH/AraNyakam/Rk/vishvAsa-prastutiH/04_pitR-medhAdi/10_navamI-kRtyam/01_A_rohatAyur_jarasa~N.md</a>") || !crossRepoOut.includes(">vedAH_Rk/static/shAkalam/saMhitA/sarvASh_TIkAH/10/018/06_A_rohatAyurjarasaM.md</a>") || (crossRepoOut.match(/class="card-tree-leaf"/g) || []).length !== 2) {\n'
+  + '    throw new Error("Cross-repo pair did not render expanded 2-leaf tree: " + crossRepoOut);\n'
+  + '  }\n'
+  + '  if (crossRepoOut.includes("mula-details") || crossRepoOut.includes("mula-box") || crossRepoOut.includes("<summary style=\\"cursor:pointer; color:var(--muted);\\">मूलम्</summary>")) {\n'
+  + '    throw new Error("mUlam dropdown should be removed from cards: " + crossRepoOut);\n'
+  + '  }\n'
+  + '  const singleFileOut = renderOneCardHtml(Object.assign({}, data.items[0], {\n'
+  + '    rel_path: "repoA/01.md",\n'
+  + '    pp_file: null,\n'
+  + '    relevant_files: [\n'
+  + '      { path: "/a/01.md", vishvasa_rel: "repoA/01.md", role: "विश्वास-प्रस्तुतिः", git_status: "clean" },\n'
+  + '    ],\n'
+  + '  }), 0, 0);\n'
+  + '  if (singleFileOut.includes("card-file-tree")) throw new Error("Single-file card should not render card-file-tree: " + singleFileOut);\n'
   + '  await openItemFileInVscode(0);\n'
   + '  if (!fetchedCalls.some(c => c.url === "/api/open_in_vscode" && c.body && c.body.includes("/tmp/vp.md"))) {\n'
   + '    throw new Error("openItemFileInVscode did not POST /api/open_in_vscode: " + JSON.stringify(fetchedCalls));\n'
@@ -1101,6 +1118,7 @@ def test_review_gui_embedded_js_syntax(tmp_path: Path):
     shortcut_line = review_gui._RENDERED_HTML.split('id="shortcutFooter"')[1].split('</div>')[0]
     assert "<strong>Alt+U</strong>" in shortcut_line and "<strong>Ctrl+R</strong>" in shortcut_line and "<strong>Ctrl+A</strong>" in shortcut_line and "<strong>Alt+Shift+1</strong> Accept all in block" in shortcut_line
     assert 'id="vpAcceptAllBtn_' in review_gui._RENDERED_HTML and 'acceptAllInVpBlock(' in review_gui._RENDERED_HTML and 'id="acceptAllBtn"' not in review_gui._RENDERED_HTML and 'Ctrl+1' not in review_gui._RENDERED_HTML
+    assert "mula-details" not in review_gui._RENDERED_HTML and ".mula-box" not in review_gui._RENDERED_HTML
     assert 'Select <u class="sc-key sc-ctrl">A</u>ll' in review_gui._RENDERED_HTML
     assert "#shortcutFooter strong" in review_gui._RENDERED_HTML
     assert "main::-webkit-scrollbar" in review_gui._RENDERED_HTML and ".pane-scroll::-webkit-scrollbar" in review_gui._RENDERED_HTML and "aside.commit-pane::-webkit-scrollbar" in review_gui._RENDERED_HTML and "scrollbar-gutter: stable" in review_gui._RENDERED_HTML

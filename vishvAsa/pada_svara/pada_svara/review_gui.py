@@ -1710,7 +1710,6 @@ _RENDERED_HTML = r"""<!DOCTYPE html>
   .card.focused.collapsed { opacity: 1; }
   .card.collapsed .card-head { border-bottom: none; padding-bottom: 0; align-items: center; }
   .card.collapsed .path-row,
-  .card.collapsed .mula-details,
   .card.collapsed .card-file-tree,
   .card.collapsed > :not(.card-head) { display: none; }
   .collapse-file-hint { display: none; font-family: monospace; font-size: 11px; font-weight: 500; color: var(--muted); }
@@ -1888,18 +1887,6 @@ _RENDERED_HTML = r"""<!DOCTYPE html>
     font-size: calc(var(--dev-font-size) - 8px);
     font-family: system-ui, sans-serif;
     margin-left: 6px;
-  }
-
-  .mula-box {
-    background: #faf6ee;
-    border: 1px dashed #d5c8b4;
-    border-radius: 6px;
-    padding: 8px 12px;
-    font-family: var(--dev);
-    font-size: calc(var(--dev-font-size) - 3px);
-    line-height: 1.55;
-    white-space: pre-wrap;
-    margin-top: 4px;
   }
 
   .pp-box {
@@ -3156,7 +3143,29 @@ function _renderCardHeadFilesHtml(it, idx, pageOffset) {
   const primaryDisp = primaryRf ? (primaryRf.vishvasa_rel || primaryRf.short || it.rel_path || primaryTarget) : (it.rel_path || primaryTarget);
   const pairDisp = pairRf ? (pairRf.vishvasa_rel || pairRf.short || pairRf.path) : "";
   const pairSplit = (primaryRf && pairRf) ? _splitCommonDirPrefix([primaryDisp, pairDisp]) : null;
-  const hasTree = Boolean(pairSplit && pairSplit.prefix);
+  const hasTree = Boolean(primaryRf && pairRf);
+  let treeLabel = "";
+  let treeTitle = "";
+  let leaf1Disp = primaryDisp;
+  let leaf2Disp = pairDisp;
+  if (hasTree) {
+    if (pairSplit && pairSplit.prefix) {
+      treeTitle = pairSplit.prefix;
+      treeLabel = pairSplit.prefix.endsWith("/") ? pairSplit.prefix : `${pairSplit.prefix}/`;
+      leaf1Disp = pairSplit.suffixes[0];
+      leaf2Disp = pairSplit.suffixes[1];
+    } else {
+      const absSplit = (primaryTarget && pairRf.path) ? _splitCommonDirPrefix([primaryTarget, pairRf.path]) : null;
+      if (absSplit && absSplit.prefix) {
+        const baseSeg = absSplit.prefix.split("/").filter(Boolean).pop() || absSplit.prefix;
+        treeTitle = absSplit.prefix;
+        treeLabel = baseSeg === "/" ? "/" : `${baseSeg}/`;
+      } else {
+        treeTitle = "/";
+        treeLabel = "/";
+      }
+    }
+  }
 
   const renderLeafLink = (role, dispText, fullPath, ideaCall, vsCall, rfObj) => `<div class="card-tree-leaf">
     <span class="card-tree-role">${esc(role)}:</span>
@@ -3166,15 +3175,15 @@ function _renderCardHeadFilesHtml(it, idx, pageOffset) {
   </div>`;
 
   const titleHtml = hasTree
-    ? `<span class="card-title">#${pageOffset + idx + 1}<span class="collapse-file-hint"> · ${esc(pairSplit.suffixes[0] || it.rel_path)}</span></span>`
+    ? `<span class="card-title">#${pageOffset + idx + 1}<span class="collapse-file-hint"> · ${esc(leaf1Disp || it.rel_path)}</span></span>`
     : `<span class="card-title">#${pageOffset + idx + 1} · <a href="#" class="file-link" title="Open ${esc(primaryTarget)} in IntelliJ IDEA" onclick="event.stopPropagation(); event.preventDefault(); openItemFileInIdea(${idx});">${esc(it.rel_path)}</a> <a href="#" class="vscode-link" title="Open ${esc(primaryTarget)} in VS Code" onclick="event.stopPropagation(); event.preventDefault(); openItemFileInVscode(${idx});">[V]</a>${primaryRf ? " " + _rfStatusPillHtml(primaryRf) : ""}</span>`;
 
   const treeHtml = hasTree
     ? `<details class="file-tree-dir card-file-tree" open onclick="event.stopPropagation();">
-        <summary title="${esc(pairSplit.prefix)}"><span class="file-tree-caret">▸</span><span class="file-tree-label">${esc(pairSplit.prefix)}/</span></summary>
+        <summary title="${esc(treeTitle)}"><span class="file-tree-caret">▸</span><span class="file-tree-label">${esc(treeLabel)}</span></summary>
         <div class="file-tree-children">
-          ${renderLeafLink(primaryRf.role || "विश्वास-प्रस्तुतिः", pairSplit.suffixes[0], primaryTarget, `openItemFileInIdea(${idx})`, `openItemFileInVscode(${idx})`, primaryRf)}
-          ${renderLeafLink(pairRf.role || "सर्वाष् टीकाः / पद-पाठः", pairSplit.suffixes[1], pairRf.path, `openRelevantFileInIdea(${idx}, ${pairIdx})`, `openRelevantFileInVscode(${idx}, ${pairIdx})`, pairRf)}
+          ${renderLeafLink(primaryRf.role || "विश्वास-प्रस्तुतिः", leaf1Disp, primaryTarget, `openItemFileInIdea(${idx})`, `openItemFileInVscode(${idx})`, primaryRf)}
+          ${renderLeafLink(pairRf.role || "सर्वाष् टीकाः / पद-पाठः", leaf2Disp, pairRf.path, `openRelevantFileInIdea(${idx}, ${pairIdx})`, `openRelevantFileInVscode(${idx}, ${pairIdx})`, pairRf)}
         </div>
       </details>`
     : "";
@@ -3249,7 +3258,6 @@ function renderOneCardHtml(it, idx, pageOffset) {
         </div>
       </div>
       <div class="row" style="align-items:flex-start; flex-shrink:0;">
-        ${it.mula_preview ? `<details class="mula-details" style="font-size:12px; max-width:36vw;"><summary style="cursor:pointer; color:var(--muted);">मूलम्</summary><div class="mula-box">${esc(it.mula_preview)}</div></details>` : ""}
         <button type="button" class="collapse-btn" onclick="event.stopPropagation(); toggleCardCollapse(${idx})">${isCollapsed ? "▸ Expand" : "▾ Collapse"}</button>
       </div>
     </div>
