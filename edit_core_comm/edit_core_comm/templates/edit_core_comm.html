@@ -1,0 +1,1246 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>edit-core-comm — Core &amp; Commentary Editor</title>
+<style>
+/* {{SHARED_DIFF_CSS}} */
+  .sidebar-split {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+  }
+  .sidebar-files {
+    flex: 1 1 52%;
+    border-bottom: 1px solid var(--border);
+  }
+  .sidebar-affected {
+    flex: 1 1 48%;
+  }
+  .file-item, .affected-item {
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 6px 8px;
+    background: var(--surface-2);
+    font-size: 13.5px;
+    line-height: 1.3;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    cursor: pointer;
+  }
+  .file-item:hover { background: #f3ede1; }
+  .file-item.active {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+  }
+  .affected-item {
+    cursor: default;
+  }
+  .affected-item.edited {
+    background: var(--green-soft);
+    border-color: #a9dfbf;
+  }
+  .affected-item.synced {
+    background: var(--blue-soft);
+    border-color: #aed6f1;
+  }
+  .item-path {
+    font-size: 12.5px;
+    color: var(--text);
+    word-break: break-all;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+  .item-meta {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex-wrap: wrap;
+    font-size: 11.5px;
+    color: var(--muted);
+  }
+  .diff-link, .editor-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    padding: 1px 6px;
+    border-radius: 5px;
+    font-size: 11.5px;
+    font-weight: 600;
+    text-decoration: none;
+    border: 1px solid #93c5fd;
+    background: #eff6ff;
+    color: #1d4ed8;
+  }
+  .diff-link:hover {
+    background: #dbeafe;
+  }
+  .editor-link {
+    border-color: var(--border);
+    background: var(--surface);
+    color: var(--blue);
+  }
+  .editor-link:hover { background: var(--blue-soft); }
+  main.editor-main {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    overflow: hidden;
+    background: var(--bg);
+  }
+  .main-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 7px 12px;
+    background: var(--surface-2);
+    border-bottom: 1px solid var(--border);
+    font-size: 13px;
+    flex-wrap: wrap;
+    flex-shrink: 0;
+  }
+  .units-scroll {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 12px 16px 36px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .unit-card {
+    background: var(--surface);
+    border: 1.5px solid var(--border);
+    border-radius: 9px;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+    overflow: hidden;
+  }
+  .unit-card.focused {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 2px rgba(139, 69, 19, 0.14);
+  }
+  .unit-card.has-unsaved {
+    border-color: var(--amber);
+  }
+  .unit-head {
+    background: var(--surface-2);
+    border-bottom: 1px solid var(--border);
+    padding: 7px 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+    font-size: 14px;
+  }
+  .unit-title {
+    font-weight: 700;
+    color: var(--text);
+  }
+  .unit-section {
+    font-family: var(--dev);
+    font-size: 19px;
+    color: var(--accent);
+    font-weight: 600;
+  }
+  .editor-cols {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 0;
+  }
+  @media (max-width: 1050px) {
+    .editor-cols { grid-template-columns: 1fr; }
+  }
+  .pane-col {
+    padding: 10px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-width: 0;
+  }
+  .pane-col.vp-col {
+    border-right: 1px solid var(--border);
+    background: #fffdfb;
+  }
+  @media (max-width: 1050px) {
+    .pane-col.vp-col {
+      border-right: none;
+      border-bottom: 1px solid var(--border);
+    }
+  }
+  .block-box {
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    background: var(--surface);
+    padding: 8px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .block-box.unsaved {
+    border-color: var(--amber);
+    background: #fffdf5;
+  }
+  .block-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    flex-wrap: wrap;
+    font-size: 12.5px;
+  }
+  .block-title {
+    font-family: var(--dev);
+    font-size: 16.5px;
+    font-weight: 700;
+    color: var(--accent);
+  }
+  .block-src {
+    font-size: 11.5px;
+    color: var(--muted);
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    word-break: break-all;
+  }
+  textarea.block-editor {
+    width: 100%;
+    min-height: 92px;
+    resize: vertical;
+    font-family: var(--dev);
+    font-size: var(--dev-font-size);
+    line-height: 1.55;
+    padding: 8px 10px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: #fff;
+    color: var(--text);
+  }
+  textarea.block-editor:focus {
+    outline: 2px solid rgba(139, 69, 19, 0.25);
+    border-color: var(--accent);
+  }
+  .block-actions {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    flex-wrap: wrap;
+    font-size: 12px;
+  }
+  .comm-picker-wrap {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .comm-popover {
+    position: absolute;
+    top: calc(100% + 4px);
+    left: 0;
+    z-index: 60;
+    width: 420px;
+    max-width: 90vw;
+    max-height: 440px;
+    background: var(--surface);
+    border: 1.5px solid var(--border);
+    border-radius: 8px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.16);
+    display: none;
+    flex-direction: column;
+    padding: 8px;
+    gap: 6px;
+  }
+  .comm-popover.open { display: flex; }
+  .comm-list {
+    overflow-y: auto;
+    max-height: 330px;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .comm-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 6px;
+    border-radius: 5px;
+    font-size: 13px;
+    cursor: pointer;
+  }
+  .comm-row:hover { background: var(--surface-2); }
+  .comm-row-label {
+    flex: 1;
+    font-family: var(--dev);
+    font-size: 15px;
+    color: var(--text);
+  }
+  .comm-chips {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex-wrap: wrap;
+  }
+  .comm-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 7px;
+    border-radius: 999px;
+    border: 1px solid #d5bfa8;
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-family: var(--dev);
+    font-size: 13.5px;
+    font-weight: 600;
+  }
+  .comm-chip button {
+    border: none;
+    background: transparent;
+    padding: 0 2px;
+    color: var(--accent);
+    font-size: 13px;
+    cursor: pointer;
+  }
+  .suggest-wrap {
+    position: relative;
+    flex: 1 1 380px;
+    max-width: 720px;
+  }
+  .suggest-box {
+    position: absolute;
+    top: calc(100% + 2px);
+    left: 0;
+    right: 0;
+    z-index: 65;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.14);
+    max-height: 300px;
+    overflow-y: auto;
+    display: none;
+  }
+  .suggest-box.open { display: block; }
+  .suggest-opt {
+    padding: 5px 8px;
+    font-size: 12.5px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    cursor: pointer;
+    border-bottom: 1px solid #f1ece3;
+  }
+  .suggest-opt:hover, .suggest-opt.active { background: var(--accent-soft); }
+  .role-badge {
+    font-size: 10.5px;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    color: var(--muted);
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="row">
+    <strong style="font-size:15px; color:var(--accent);">edit-core-comm</strong>
+    <div class="suggest-wrap">
+      <input id="targetInput" type="text" style="width:100%;" placeholder="Folder or .md file path..." autocomplete="off" />
+      <div id="suggestBox" class="suggest-box"></div>
+    </div>
+    <button type="button" onclick="browseTarget()">Browse…</button>
+    <button type="button" class="primary" onclick="loadTarget()">Load</button>
+    <button type="button" onclick="rescanTarget()" title="Rescan files on disk (Ctrl+R)">↻ Rescan</button>
+    <span id="statusText" class="pill"></span>
+    <span id="unsavedPill" class="pill pill-amber" style="display:none;">0 unsaved</span>
+    <button id="saveAllBtn" type="button" class="green" onclick="saveAllDirty()" style="display:none;" title="Save all modified blocks (Ctrl+Shift+S)">Save All</button>
+    <a id="headerDiffAllLink" class="diff-link" href="/api/open_local_diff?scope=all" target="_blank" rel="noopener noreferrer" style="display:none;" title="Launch local-diff-san on all affected files">local-diff-san ↗</a>
+  </div>
+  <div class="row">
+    <div class="comm-picker-wrap">
+      <button id="commPickerBtn" type="button" onclick="toggleCommPopover(event)">Commentaries ▾</button>
+      <div id="commPopover" class="comm-popover" onclick="event.stopPropagation();">
+        <div class="row" style="justify-content:space-between;">
+          <input id="commSearchInput" type="text" placeholder="Filter commentary..." oninput="renderCommPopoverList()" style="flex:1;" />
+          <button type="button" class="small" onclick="selectNoneComms()">VP Only</button>
+          <button type="button" class="small" onclick="resetDefaultComms()">Default</button>
+        </div>
+        <div style="font-size:11.5px; color:var(--muted);">Click name to switch; check boxes to show multiple side-by-side.</div>
+        <div id="commPopoverList" class="comm-list"></div>
+      </div>
+    </div>
+    <div id="commChips" class="comm-chips"></div>
+    <label title="Show only units containing at least one selected commentary">
+      <input id="onlyWithCommChk" type="checkbox" onchange="onFilterChange()" /> With selected comm
+    </label>
+    <label title="Show only units touching edited or git-dirty files">
+      <input id="onlyDirtyChk" type="checkbox" onchange="onFilterChange()" /> Dirty/Edited only
+    </label>
+    <input id="searchInput" type="text" placeholder="Search text / heading..." oninput="debouncedSearch()" style="width:170px;" />
+    <label>Per page
+      <select id="pageSizeSel" onchange="onFilterChange()">
+        <option value="20" selected>20</option>
+        <option value="50">50</option>
+        <option value="100">100</option>
+        <option value="0">All</option>
+      </select>
+    </label>
+    <button type="button" onclick="bumpFont(-2)" title="Smaller Devanagari font">A-</button>
+    <button type="button" onclick="bumpFont(2)" title="Larger Devanagari font">A+</button>
+  </div>
+</header>
+
+<div class="workspace">
+  <aside class="sidebar">
+    <div class="sidebar-split">
+      <div class="sidebar-section sidebar-files">
+        <div class="pane-title">
+          <span>Files</span>
+          <button type="button" class="small" onclick="selectFileFilter('')">All</button>
+        </div>
+        <div id="filesList" class="scroll-list"></div>
+      </div>
+      <div class="sidebar-section sidebar-affected">
+        <div class="pane-title">
+          <span>Affected Files</span>
+          <span class="row" style="gap:4px;">
+            <button type="button" class="small" onclick="refreshGit()" title="Refresh git status">↻</button>
+            <a id="sidebarDiffAllLink" class="diff-link" href="/api/open_local_diff?scope=all" target="_blank" rel="noopener noreferrer" title="Launch local-diff-san on all affected files">All ↗</a>
+          </span>
+        </div>
+        <div id="affectedList" class="scroll-list"></div>
+      </div>
+    </div>
+  </aside>
+
+  <main class="editor-main">
+    <div class="main-toolbar">
+      <div id="summaryText" style="color:var(--muted);">No folder or file loaded.</div>
+      <div class="row">
+        <button id="prevPageBtn" type="button" class="small" onclick="changePage(-1)">◀ Prev</button>
+        <span id="pageText" style="font-size:12.5px; color:var(--muted);">Page 1 / 1</span>
+        <button id="nextPageBtn" type="button" class="small" onclick="changePage(1)">Next ▶</button>
+      </div>
+    </div>
+    <div id="unitsContainer" class="units-scroll"></div>
+  </main>
+</div>
+
+<script>
+const FONT_KEY = "ecc_dev_font_px";
+let workspaceData = null;
+let selectedComms = null; // null => backend default; [] => VP only
+let currentFileFilter = "";
+let currentPage = 1;
+let focusedUnitIdx = 0;
+let dirtyDrafts = {}; // block_id -> unsaved text
+let unitSaveNotices = {}; // block_id -> { affected_files, local_diff_url }
+let loadedScanVersion = 0;
+let searchTimer = null;
+let suggestTimer = null;
+let suggestCursor = -1;
+let eventSource = null;
+
+function esc(s) {
+  return String(s ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+}
+
+function jsArg(v) {
+  return esc(JSON.stringify(v));
+}
+
+function setStatus(msg, cls = "") {
+  const el = document.getElementById("statusText");
+  el.textContent = msg || "";
+  el.className = "pill" + (cls ? " " + cls : "");
+}
+
+function applySavedFont() {
+  const saved = Number(localStorage.getItem(FONT_KEY) || "23");
+  const clamped = Math.max(15, Math.min(38, isNaN(saved) ? 23 : saved));
+  document.documentElement.style.setProperty("--dev-font-size", clamped + "px");
+}
+
+function bumpFont(delta) {
+  const cur = parseInt(getComputedStyle(document.documentElement).getPropertyValue("--dev-font-size")) || 23;
+  const next = Math.max(15, Math.min(38, cur + delta));
+  document.documentElement.style.setProperty("--dev-font-size", next + "px");
+  try { localStorage.setItem(FONT_KEY, String(next)); } catch (_) {}
+  autoSizeAllTextareas();
+}
+
+function commStorageKey(targetPath) {
+  return "ecc_comms:" + String(targetPath || "");
+}
+
+function updateUnsavedChrome() {
+  const count = Object.keys(dirtyDrafts).length;
+  const pill = document.getElementById("unsavedPill");
+  const btn = document.getElementById("saveAllBtn");
+  if (count > 0) {
+    pill.style.display = "inline-flex";
+    pill.textContent = `${count} unsaved`;
+    btn.style.display = "inline-flex";
+  } else {
+    pill.style.display = "none";
+    btn.style.display = "none";
+  }
+}
+
+function autoSizeTextarea(ta) {
+  if (!ta) return;
+  ta.style.height = "auto";
+  const nextH = Math.max(92, Math.min(540, ta.scrollHeight + 6));
+  ta.style.height = nextH + "px";
+}
+
+function autoSizeAllTextareas() {
+  document.querySelectorAll("textarea.block-editor").forEach(autoSizeTextarea);
+}
+
+function findBlockModel(blockId) {
+  for (const u of (workspaceData?.units || [])) {
+    if (u.vp_block && u.vp_block.block_id === blockId) return u.vp_block;
+    for (const b of (u.selected_blocks || [])) {
+      if (b.block_id === blockId) return b;
+    }
+  }
+  return null;
+}
+
+function onTextareaInput(blockId, el) {
+  autoSizeTextarea(el);
+  const model = findBlockModel(blockId);
+  const val = el.value.replace(/\r\n/g, "\n").replace(/^\n+|\n+$/g, "");
+  const orig = model ? String(model.body || "").replace(/\r\n/g, "\n").replace(/^\n+|\n+$/g, "") : "";
+  if (val !== orig) {
+    dirtyDrafts[blockId] = el.value;
+  } else {
+    delete dirtyDrafts[blockId];
+  }
+  const box = el.closest(".block-box");
+  if (box) box.classList.toggle("unsaved", blockId in dirtyDrafts);
+  const card = el.closest(".unit-card");
+  if (card) {
+    const anyUnsaved = Array.from(card.querySelectorAll("textarea[data-block-id]")).some(t => t.dataset.blockId in dirtyDrafts);
+    card.classList.toggle("has-unsaved", anyUnsaved);
+  }
+  updateUnsavedChrome();
+}
+
+function revertBlock(blockId) {
+  delete dirtyDrafts[blockId];
+  const model = findBlockModel(blockId);
+  const ta = document.querySelector(`textarea[data-block-id="${CSS.escape(blockId)}"]`);
+  if (ta && model) {
+    ta.value = model.body || "";
+    onTextareaInput(blockId, ta);
+  }
+  updateUnsavedChrome();
+}
+
+function buildWorkspaceQuery(page = 1) {
+  const qs = new URLSearchParams();
+  if (selectedComms !== null) {
+    if (selectedComms.length === 0) {
+      qs.append("comm", "__none__");
+    } else {
+      for (const c of selectedComms) qs.append("comm", c);
+    }
+  }
+  if (currentFileFilter) qs.set("file_filter", currentFileFilter);
+  const s = (document.getElementById("searchInput")?.value || "").trim();
+  if (s) qs.set("search", s);
+  if (document.getElementById("onlyWithCommChk")?.checked) qs.set("only_with_comm", "true");
+  if (document.getElementById("onlyDirtyChk")?.checked) qs.set("only_dirty", "true");
+  qs.set("page", String(page));
+  qs.set("page_size", String(document.getElementById("pageSizeSel")?.value || "20"));
+  return qs.toString();
+}
+
+async function fetchWorkspace(page = 1) {
+  setStatus("Loading...", "pill-blue");
+  const resp = await fetch("/api/workspace?" + buildWorkspaceQuery(page));
+  if (!resp.ok) {
+    setStatus("Error loading workspace", "pill-red");
+    return;
+  }
+  const data = await resp.json();
+  workspaceData = data;
+  loadedScanVersion = Number(data.scan_version || 0);
+  currentPage = data.page || 1;
+  if (selectedComms === null) {
+    selectedComms = [...(data.selected_commentaries || [])];
+  }
+  if (data.target_path) {
+    document.getElementById("targetInput").value = data.target_path;
+  }
+  setStatus("");
+  renderAll();
+}
+
+function renderAll() {
+  renderCommChips();
+  renderCommPopoverList();
+  renderFilesSidebar();
+  renderAffectedSidebar();
+  renderToolbarMeta();
+  renderUnits();
+  updateUnsavedChrome();
+}
+
+function renderCommChips() {
+  const wrap = document.getElementById("commChips");
+  const list = selectedComms || [];
+  if (!list.length) {
+    wrap.innerHTML = `<span class="pill" style="color:var(--muted);">VP Only</span>`;
+    return;
+  }
+  wrap.innerHTML = list.map((k, i) => `
+    <span class="comm-chip">${esc(k)}<button type="button" title="Remove" onclick="removeCommKey(${i})">×</button></span>
+  `).join("");
+}
+
+function renderCommPopoverList() {
+  const listEl = document.getElementById("commPopoverList");
+  const catalog = workspaceData?.catalog || [];
+  const q = (document.getElementById("commSearchInput")?.value || "").trim().toLowerCase();
+  const selSet = new Set(selectedComms || []);
+  const filtered = catalog.filter(c => !q || c.key.toLowerCase().includes(q) || c.role.toLowerCase().includes(q));
+  if (!filtered.length) {
+    listEl.innerHTML = `<div style="padding:8px; color:var(--muted);">No matching commentary keys.</div>`;
+    return;
+  }
+  listEl.innerHTML = filtered.map((c, idx) => {
+    const checked = selSet.has(c.key) ? "checked" : "";
+    return `<div class="comm-row" onclick="selectSingleComm(${idx}, ${jsArg(c.key)})">
+      <input type="checkbox" ${checked} onclick="event.stopPropagation(); toggleCommKey(${jsArg(c.key)}, this.checked)" />
+      <span class="comm-row-label">${esc(c.key)}</span>
+      <span class="role-badge">${esc(c.role)} · ${c.unit_count}</span>
+    </div>`;
+  }).join("");
+}
+
+function persistCommSelection() {
+  if (workspaceData?.target_path && selectedComms !== null) {
+    try { localStorage.setItem(commStorageKey(workspaceData.target_path), JSON.stringify(selectedComms)); } catch (_) {}
+  }
+}
+
+function selectSingleComm(_idx, key) {
+  selectedComms = [key];
+  persistCommSelection();
+  closeCommPopover();
+  fetchWorkspace(1);
+}
+
+function toggleCommKey(key, on) {
+  const cur = new Set(selectedComms || []);
+  if (on) cur.add(key); else cur.delete(key);
+  selectedComms = Array.from(cur);
+  persistCommSelection();
+  fetchWorkspace(1);
+}
+
+function removeCommKey(idx) {
+  if (!selectedComms) return;
+  selectedComms = selectedComms.filter((_, i) => i !== idx);
+  persistCommSelection();
+  fetchWorkspace(1);
+}
+
+function selectNoneComms() {
+  selectedComms = [];
+  persistCommSelection();
+  closeCommPopover();
+  fetchWorkspace(1);
+}
+
+function resetDefaultComms() {
+  selectedComms = null;
+  if (workspaceData?.target_path) {
+    try { localStorage.removeItem(commStorageKey(workspaceData.target_path)); } catch (_) {}
+  }
+  closeCommPopover();
+  fetchWorkspace(1);
+}
+
+function toggleCommPopover(ev) {
+  ev.stopPropagation();
+  const pop = document.getElementById("commPopover");
+  pop.classList.toggle("open");
+  if (pop.classList.contains("open")) {
+    renderCommPopoverList();
+    document.getElementById("commSearchInput").focus();
+  }
+}
+
+function closeCommPopover() {
+  document.getElementById("commPopover")?.classList.remove("open");
+}
+
+function renderFilesSidebar() {
+  const el = document.getElementById("filesList");
+  const files = workspaceData?.file_summaries || [];
+  if (!files.length) {
+    el.innerHTML = `<div style="color:var(--muted); padding:6px;">No Markdown files.</div>`;
+    return;
+  }
+  el.innerHTML = files.map(f => {
+    const active = currentFileFilter && currentFileFilter === f.file_path ? " active" : "";
+    const dirtyTag = f.dirty_units > 0
+      ? `<span class="pill pill-amber">${f.dirty_units} dirty</span>`
+      : (f.git_xy && f.git_xy !== "clean" ? `<span class="pill pill-amber">${esc(f.git_xy)}</span>` : "");
+    return `<div class="file-item${active}" onclick="selectFileFilter(${jsArg(f.file_path)})">
+      <div style="font-family:var(--dev); font-weight:600; font-size:15px;">${esc(f.file_title)}</div>
+      <div class="item-meta">
+        <span>${f.unit_count} unit(s)</span>
+        ${dirtyTag}
+      </div>
+      <div class="item-path">${esc(f.rel_path)}</div>
+    </div>`;
+  }).join("");
+}
+
+function renderAffectedSidebar() {
+  const el = document.getElementById("affectedList");
+  const affected = workspaceData?.affected_files || [];
+  const hdrAll = document.getElementById("headerDiffAllLink");
+  const sideAll = document.getElementById("sidebarDiffAllLink");
+  if (affected.length > 0) {
+    hdrAll.style.display = "inline-flex";
+    hdrAll.href = workspaceData.all_affected_local_diff_url || "/api/open_local_diff?scope=all";
+    hdrAll.textContent = `local-diff-san (${affected.length}) ↗`;
+    sideAll.style.display = "inline-flex";
+    sideAll.href = hdrAll.href;
+  } else {
+    hdrAll.style.display = "none";
+    sideAll.style.display = "none";
+  }
+  if (!affected.length) {
+    el.innerHTML = `<div style="color:var(--muted); padding:6px; font-size:12.5px;">No edited or dirty files yet.</div>`;
+    return;
+  }
+  el.innerHTML = affected.map(a => {
+    const cls = a.edited_in_session ? " edited" : (a.synced_in_session ? " synced" : "");
+    const sessBadge = a.edited_in_session
+      ? `<span class="pill pill-green">edited</span>`
+      : (a.synced_in_session ? `<span class="pill pill-blue">prefill synced</span>` : "");
+    const gitBadge = a.git_xy && a.git_xy !== "clean"
+      ? `<span class="pill pill-amber">${esc(a.git_xy)}</span>`
+      : "";
+    const pJson = jsArg(a.file_path);
+    return `<div class="affected-item${cls}">
+      <div class="item-path" title="${esc(a.file_path)}">${esc(a.rel_path || a.file_path)}</div>
+      <div class="item-meta">
+        ${sessBadge}
+        ${gitBadge}
+        <a class="diff-link" href="${esc(a.local_diff_url)}" target="_blank" rel="noopener noreferrer" title="Launch local-diff-san on this file">local-diff-san ↗</a>
+        <a class="editor-link" href="#" onclick="event.preventDefault(); openInEditor('idea', ${pJson});">IDEA</a>
+        <a class="editor-link" href="#" onclick="event.preventDefault(); openInEditor('vscode', ${pJson});">[V]</a>
+      </div>
+    </div>`;
+  }).join("");
+}
+
+function renderToolbarMeta() {
+  const sum = document.getElementById("summaryText");
+  const total = workspaceData?.total_units || 0;
+  const filt = workspaceData?.filtered_total || 0;
+  const tp = workspaceData?.target_path || "";
+  sum.textContent = tp ? `${filt} / ${total} units shown` : "No folder or file loaded.";
+  const page = workspaceData?.page || 1;
+  const tpPages = workspaceData?.total_pages || 1;
+  document.getElementById("pageText").textContent = `Page ${page} / ${tpPages}`;
+  document.getElementById("prevPageBtn").disabled = page <= 1;
+  document.getElementById("nextPageBtn").disabled = page >= tpPages;
+}
+
+function _renderBlockBoxHtml(b, idxLabel) {
+  const isDirtyGit = b.source_git_xy && b.source_git_xy !== "clean";
+  const isUnsaved = b.block_id in dirtyDrafts;
+  const pJson = jsArg(b.source_file);
+  const bJson = jsArg(b.block_id);
+  const diffUrl = "/api/open_local_diff?path=" + encodeURIComponent(b.source_file);
+  const diffLinkHtml = isDirtyGit
+    ? `<a class="diff-link" href="${esc(diffUrl)}" target="_blank" rel="noopener noreferrer" title="Launch local-diff-san on ${esc(b.source_rel)}">Diff ↗</a>`
+    : "";
+  const titleShow = (b.filter_key && b.filter_key !== b.block_title)
+    ? `${esc(b.filter_key)} <span style="font-size:12px; color:var(--muted); font-weight:400;">(${esc(b.block_title)})</span>`
+    : esc(b.block_title);
+  const notice = unitSaveNotices[b.block_id];
+  const noticeHtml = notice && notice.affected_files?.length
+    ? `<span class="pill pill-green">Saved ✓ (${notice.affected_files.length} file${notice.affected_files.length > 1 ? "s" : ""}) <a class="diff-link" style="margin-left:4px;" href="${esc(notice.local_diff_url)}" target="_blank" rel="noopener noreferrer">local-diff-san ↗</a></span>`
+    : "";
+  return `<div class="block-box${isUnsaved ? " unsaved" : ""}">
+    <div class="block-head">
+      <span class="block-title">${titleShow}</span>
+      <span class="row" style="gap:4px;">
+        ${isUnsaved ? `<span class="pill pill-amber">unsaved</span>` : ""}
+        ${isDirtyGit ? `<span class="pill pill-amber">${esc(b.source_git_xy)}</span>` : ""}
+        ${diffLinkHtml}
+        <a class="editor-link" href="#" onclick="event.preventDefault(); openInEditor('idea', ${pJson});">IDEA</a>
+        <a class="editor-link" href="#" onclick="event.preventDefault(); openInEditor('vscode', ${pJson});">[V]</a>
+      </span>
+    </div>
+    <div class="block-src" title="${esc(b.source_file)}">${esc(b.source_rel || b.source_file)}</div>
+    <textarea class="block-editor" data-block-id="${esc(b.block_id)}" oninput="onTextareaInput(${bJson}, this)"></textarea>
+    <div class="block-actions">
+      <span class="row" style="gap:5px;">
+        <button type="button" class="small green" onclick="saveOneBlock(${bJson})">Save <span class="kbd-hint">Ctrl+S</span></button>
+        <button type="button" class="small" onclick="revertBlock(${bJson})">Revert</button>
+        <button type="button" class="small" onclick="lookupSelectedWord(${bJson})" title="Look up selected word in GoldenDict (Ctrl+G)">GD</button>
+      </span>
+      <span>${noticeHtml}</span>
+    </div>
+  </div>`;
+}
+
+function renderUnits() {
+  const wrap = document.getElementById("unitsContainer");
+  const units = workspaceData?.units || [];
+  if (!units.length) {
+    wrap.innerHTML = `<div class="unit-card" style="padding:18px; color:var(--muted);">No matching units found for current filters.</div>`;
+    return;
+  }
+  const pageSize = Number(document.getElementById("pageSizeSel")?.value || "20") || units.length;
+  const pageOff = (currentPage - 1) * pageSize;
+
+  wrap.innerHTML = units.map((u, idx) => {
+    const unitBlocks = [u.vp_block, ...(u.selected_blocks || [])].filter(Boolean);
+    const anyUnsaved = unitBlocks.some(b => b.block_id in dirtyDrafts);
+    const touchedFiles = [];
+    for (const b of unitBlocks) {
+      if ((b.source_git_xy && b.source_git_xy !== "clean") || unitSaveNotices[b.block_id]) {
+        if (!touchedFiles.includes(b.source_file)) touchedFiles.push(b.source_file);
+        for (const hf of (b.host_files || [])) {
+          if (!touchedFiles.includes(hf)) touchedFiles.push(hf);
+        }
+      }
+    }
+    const unitDiffUrl = touchedFiles.length
+      ? "/api/open_local_diff?" + touchedFiles.map(p => "path=" + encodeURIComponent(p)).join("&")
+      : "";
+    const dispJson = jsArg(u.display_file);
+    const uJson = jsArg(u.unit_id);
+
+    const vpColHtml = u.vp_block
+      ? _renderBlockBoxHtml(u.vp_block, idx)
+      : `<div style="color:var(--muted); font-size:13px;">(Standalone commentary / notes without विश्वास-प्रस्तुतिः)</div>`;
+
+    const commColHtml = (u.selected_blocks && u.selected_blocks.length)
+      ? u.selected_blocks.map(b => _renderBlockBoxHtml(b, idx)).join("")
+      : `<div style="color:var(--muted); font-size:13px; padding:8px;">(No block matches currently selected commentary in this unit)</div>`;
+
+    return `<div class="unit-card${idx === focusedUnitIdx ? " focused" : ""}${anyUnsaved ? " has-unsaved" : ""}" data-unit-idx="${idx}" data-unit-id="${esc(u.unit_id)}" onclick="focusUnit(${idx})">
+      <div class="unit-head">
+        <span class="row" style="gap:8px;">
+          <span class="unit-title">#${pageOff + idx + 1} · ${esc(u.file_title)}</span>
+          ${u.section_heading ? `<span class="unit-section">${esc(u.section_heading)}</span>` : ""}
+        </span>
+        <span class="row" style="gap:5px;">
+          <span style="font-size:11.5px; color:var(--muted);">${esc(u.display_rel)}</span>
+          <a class="editor-link" href="#" onclick="event.stopPropagation(); event.preventDefault(); openInEditor('idea', ${dispJson});">IDEA</a>
+          <a class="editor-link" href="#" onclick="event.stopPropagation(); event.preventDefault(); openInEditor('vscode', ${dispJson});">[V]</a>
+          ${unitDiffUrl ? `<a class="diff-link" href="${esc(unitDiffUrl)}" target="_blank" rel="noopener noreferrer" onclick="event.stopPropagation();">Unit Diff ↗</a>` : ""}
+          <button type="button" class="small primary" onclick="event.stopPropagation(); saveUnit(${uJson});">Save Unit</button>
+        </span>
+      </div>
+      <div class="editor-cols">
+        <div class="pane-col vp-col">${vpColHtml}</div>
+        <div class="pane-col comm-col">${commColHtml}</div>
+      </div>
+    </div>`;
+  }).join("");
+
+  // Populate textarea values via DOM .value (never raw HTML interpolation)
+  for (const u of units) {
+    const blocks = [u.vp_block, ...(u.selected_blocks || [])].filter(Boolean);
+    for (const b of blocks) {
+      const ta = wrap.querySelector(`textarea[data-block-id="${CSS.escape(b.block_id)}"]`);
+      if (ta) {
+        ta.value = (b.block_id in dirtyDrafts) ? dirtyDrafts[b.block_id] : (b.body || "");
+        autoSizeTextarea(ta);
+      }
+    }
+  }
+}
+
+function focusUnit(idx) {
+  focusedUnitIdx = idx;
+  document.querySelectorAll(".unit-card").forEach((el, i) => el.classList.toggle("focused", i === idx));
+}
+
+async function saveOneBlock(blockId) {
+  const ta = document.querySelector(`textarea[data-block-id="${CSS.escape(blockId)}"]`);
+  const body = ta ? ta.value : dirtyDrafts[blockId];
+  if (body === undefined) return;
+  setStatus("Saving...", "pill-blue");
+  const resp = await fetch("/api/save_block", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ block_id: blockId, body, sync_prefills: true }),
+  });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok) {
+    setStatus(data.detail || "Save failed", "pill-red");
+    alert(data.detail || "Save failed");
+    return;
+  }
+  delete dirtyDrafts[blockId];
+  const model = findBlockModel(blockId);
+  if (model) {
+    model.body = data.body;
+    model.orig_sha1 = data.orig_sha1;
+    if (data.saved) model.source_git_xy = "M";
+  }
+  if (data.saved) {
+    unitSaveNotices[blockId] = {
+      affected_files: data.affected_files || [],
+      local_diff_url: data.local_diff_url || ("/api/open_local_diff?path=" + encodeURIComponent(data.source_file)),
+    };
+  }
+  if (data.affected_files_panel && workspaceData) {
+    workspaceData.affected_files = data.affected_files_panel;
+  }
+  setStatus(data.saved ? "Saved ✓" : "No changes", "pill-green");
+  renderAffectedSidebar();
+  renderUnits();
+  updateUnsavedChrome();
+}
+
+async function saveBatchIds(blockIds) {
+  const edits = [];
+  for (const bid of blockIds) {
+    const ta = document.querySelector(`textarea[data-block-id="${CSS.escape(bid)}"]`);
+    const body = ta ? ta.value : dirtyDrafts[bid];
+    if (body !== undefined) edits.push({ block_id: bid, body });
+  }
+  if (!edits.length) {
+    setStatus("Nothing to save");
+    return;
+  }
+  setStatus(`Saving ${edits.length} block(s)...`, "pill-blue");
+  const resp = await fetch("/api/save_blocks", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ edits, sync_prefills: true }),
+  });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok) {
+    setStatus(data.detail || "Batch save failed", "pill-red");
+    alert(data.detail || "Batch save failed");
+    return;
+  }
+  for (const r of (data.results || [])) {
+    delete dirtyDrafts[r.block_id];
+    const m = findBlockModel(r.block_id);
+    if (m) {
+      m.body = r.body;
+      m.orig_sha1 = r.orig_sha1;
+      if (r.saved) m.source_git_xy = "M";
+    }
+    if (r.saved) {
+      unitSaveNotices[r.block_id] = {
+        affected_files: r.affected_files || [],
+        local_diff_url: "/api/open_local_diff?" + (r.affected_files || []).map(p => "path=" + encodeURIComponent(p)).join("&"),
+      };
+    }
+  }
+  if (data.affected_files_panel && workspaceData) {
+    workspaceData.affected_files = data.affected_files_panel;
+  }
+  setStatus("Saved ✓", "pill-green");
+  renderAffectedSidebar();
+  renderUnits();
+  updateUnsavedChrome();
+}
+
+async function saveUnit(unitId) {
+  const unit = (workspaceData?.units || []).find(u => u.unit_id === unitId);
+  if (!unit) return;
+  const ids = [unit.vp_block, ...(unit.selected_blocks || [])].filter(Boolean).map(b => b.block_id);
+  const dirtyInUnit = ids.filter(id => id in dirtyDrafts);
+  await saveBatchIds(dirtyInUnit.length ? dirtyInUnit : ids);
+}
+
+async function saveAllDirty() {
+  await saveBatchIds(Object.keys(dirtyDrafts));
+}
+
+function selectFileFilter(fp) {
+  currentFileFilter = fp || "";
+  fetchWorkspace(1);
+}
+
+function onFilterChange() {
+  fetchWorkspace(1);
+}
+
+function debouncedSearch() {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => fetchWorkspace(1), 220);
+}
+
+function changePage(delta) {
+  fetchWorkspace(Math.max(1, currentPage + delta));
+}
+
+async function browseTarget() {
+  const resp = await fetch("/api/browse", { method: "POST" });
+  const data = await resp.json();
+  if (data.target_path) {
+    document.getElementById("targetInput").value = data.target_path;
+    await loadTarget();
+  }
+}
+
+async function loadTarget() {
+  if (Object.keys(dirtyDrafts).length && !confirm("You have unsaved edits. Discard and load new path?")) return;
+  const tp = (document.getElementById("targetInput").value || "").trim();
+  if (!tp) return;
+  dirtyDrafts = {};
+  unitSaveNotices = {};
+  currentFileFilter = "";
+  let savedSel = null;
+  try {
+    const raw = localStorage.getItem(commStorageKey(tp));
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) savedSel = parsed;
+    }
+  } catch (_) {}
+  selectedComms = savedSel;
+  setStatus("Scanning...", "pill-blue");
+  const resp = await fetch("/api/load", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ target_path: tp, selected_commentaries: savedSel }),
+  });
+  if (!resp.ok) {
+    const err = await resp.json().catch(() => ({}));
+    setStatus(err.detail || "Load failed", "pill-red");
+    return;
+  }
+  await fetchWorkspace(1);
+}
+
+async function rescanTarget() {
+  if (Object.keys(dirtyDrafts).length && !confirm("Discard unsaved edits and rescan from disk?")) return;
+  dirtyDrafts = {};
+  await fetch("/api/rescan", { method: "POST" });
+  await fetchWorkspace(currentPage);
+}
+
+async function refreshGit() {
+  const resp = await fetch("/api/refresh_git", { method: "POST" });
+  const data = await resp.json();
+  if (workspaceData && data.affected_files) {
+    workspaceData.affected_files = data.affected_files;
+    renderAffectedSidebar();
+  }
+}
+
+async function openInEditor(kind, path) {
+  const route = kind === "vscode" ? "/api/open_in_vscode" : "/api/open_in_idea";
+  const resp = await fetch(route, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ path }),
+  });
+  if (!resp.ok) {
+    const err = await resp.json().catch(() => ({}));
+    setStatus(err.detail || "Editor launch failed", "pill-red");
+  }
+}
+
+function lookupSelectedWord(blockId) {
+  const ta = document.querySelector(`textarea[data-block-id="${CSS.escape(blockId)}"]`);
+  if (!ta) return;
+  let word = "";
+  const s = ta.selectionStart ?? 0;
+  const e = ta.selectionEnd ?? 0;
+  if (e > s) {
+    word = ta.value.slice(s, e).trim();
+  } else {
+    const v = ta.value;
+    let l = s;
+    let r = s;
+    while (l > 0 && !/[\s।॥\[\]()*"'`,.;:?!]/.test(v[l - 1])) l--;
+    while (r < v.length && !/[\s।॥\[\]()*"'`,.;:?!]/.test(v[r])) r++;
+    word = v.slice(l, r).trim();
+  }
+  if (!word) {
+    setStatus("Select a Sanskrit word first", "pill-amber");
+    return;
+  }
+  fetch("/api/open_in_goldendict", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ word }),
+  });
+}
+
+function setupTargetAutocomplete() {
+  const inp = document.getElementById("targetInput");
+  const box = document.getElementById("suggestBox");
+  const fetchSug = async () => {
+    const resp = await fetch("/api/suggest_dirs?q=" + encodeURIComponent(inp.value || ""));
+    if (!resp.ok) return;
+    const data = await resp.json();
+    const list = data.suggestions || [];
+    suggestCursor = -1;
+    if (!list.length) {
+      box.classList.remove("open");
+      return;
+    }
+    box.innerHTML = list.map((s, i) => `<div class="suggest-opt" data-idx="${i}">${esc(s)}</div>`).join("");
+    box.querySelectorAll(".suggest-opt").forEach(opt => {
+      opt.addEventListener("mousedown", ev => {
+        ev.preventDefault();
+        inp.value = opt.textContent || "";
+        box.classList.remove("open");
+        loadTarget();
+      });
+    });
+    box.classList.add("open");
+  };
+  inp.addEventListener("focus", fetchSug);
+  inp.addEventListener("input", () => {
+    clearTimeout(suggestTimer);
+    suggestTimer = setTimeout(fetchSug, 140);
+  });
+  inp.addEventListener("blur", () => setTimeout(() => box.classList.remove("open"), 150));
+  inp.addEventListener("keydown", ev => {
+    const opts = box.querySelectorAll(".suggest-opt");
+    if (ev.key === "ArrowDown" && opts.length) {
+      ev.preventDefault();
+      suggestCursor = (suggestCursor + 1) % opts.length;
+      opts.forEach((o, i) => o.classList.toggle("active", i === suggestCursor));
+    } else if (ev.key === "ArrowUp" && opts.length) {
+      ev.preventDefault();
+      suggestCursor = (suggestCursor - 1 + opts.length) % opts.length;
+      opts.forEach((o, i) => o.classList.toggle("active", i === suggestCursor));
+    } else if (ev.key === "Enter") {
+      if (suggestCursor >= 0 && opts[suggestCursor]) {
+        ev.preventDefault();
+        inp.value = opts[suggestCursor].textContent || "";
+      }
+      box.classList.remove("open");
+      loadTarget();
+    } else if (ev.key === "Escape") {
+      box.classList.remove("open");
+    }
+  });
+}
+
+document.addEventListener("click", () => closeCommPopover());
+
+document.addEventListener("keydown", ev => {
+  const key = (ev.key || "").toLowerCase();
+  if ((ev.ctrlKey || ev.metaKey) && ev.shiftKey && key === "s") {
+    ev.preventDefault();
+    saveAllDirty();
+    return;
+  }
+  if ((ev.ctrlKey || ev.metaKey) && !ev.shiftKey && key === "s") {
+    ev.preventDefault();
+    const activeEl = document.activeElement;
+    if (activeEl && activeEl.matches("textarea[data-block-id]")) {
+      saveOneBlock(activeEl.dataset.blockId);
+    } else {
+      const units = workspaceData?.units || [];
+      if (units[focusedUnitIdx]) saveUnit(units[focusedUnitIdx].unit_id);
+    }
+    return;
+  }
+  if ((ev.ctrlKey || ev.metaKey) && !ev.shiftKey && key === "r") {
+    ev.preventDefault();
+    rescanTarget();
+    return;
+  }
+  if ((ev.ctrlKey || ev.metaKey) && !ev.shiftKey && key === "g") {
+    const activeEl = document.activeElement;
+    if (activeEl && activeEl.matches("textarea[data-block-id]")) {
+      ev.preventDefault();
+      lookupSelectedWord(activeEl.dataset.blockId);
+    }
+    return;
+  }
+  const tag = (document.activeElement?.tagName || "").toLowerCase();
+  if (tag === "textarea" || tag === "input" || tag === "select") return;
+  const units = workspaceData?.units || [];
+  if (key === "j" && units.length) {
+    ev.preventDefault();
+    focusUnit(Math.min(units.length - 1, focusedUnitIdx + 1));
+    document.querySelector(`.unit-card[data-unit-idx="${focusedUnitIdx}"]`)?.scrollIntoView({ block: "nearest" });
+  } else if (key === "k" && units.length) {
+    ev.preventDefault();
+    focusUnit(Math.max(0, focusedUnitIdx - 1));
+    document.querySelector(`.unit-card[data-unit-idx="${focusedUnitIdx}"]`)?.scrollIntoView({ block: "nearest" });
+  }
+});
+
+window.addEventListener("beforeunload", ev => {
+  if (Object.keys(dirtyDrafts).length > 0) {
+    ev.preventDefault();
+    ev.returnValue = "";
+  }
+});
+
+function resolveInitialComms(meta) {
+  if (meta && meta.has_comm_override && Array.isArray(meta.selected_commentaries)) {
+    return [...meta.selected_commentaries];
+  }
+  if (meta && meta.target_path) {
+    try {
+      const raw = localStorage.getItem(commStorageKey(meta.target_path));
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch (_) {}
+  }
+  return null;
+}
+
+async function bootstrap() {
+  applySavedFont();
+  setupTargetAutocomplete();
+  const mResp = await fetch("/api/meta");
+  const meta = mResp.ok ? await mResp.json() : {};
+  selectedComms = resolveInitialComms(meta);
+  await fetchWorkspace(1);
+  if (typeof EventSource === "function" && !eventSource) {
+    eventSource = new EventSource("/api/events");
+    eventSource.onmessage = async ev => {
+      try {
+        const msg = JSON.parse(ev.data || "{}");
+        const ver = Number(msg.version || 0);
+        if (!ver || ver === loadedScanVersion) return;
+        loadedScanVersion = ver;
+        if (!Object.keys(dirtyDrafts).length) {
+          const prevTarget = workspaceData?.target_path || "";
+          const mr = await fetch("/api/meta");
+          const m2 = mr.ok ? await mr.json() : {};
+          if ((m2.target_path || "") !== prevTarget) {
+            currentFileFilter = "";
+            unitSaveNotices = {};
+            selectedComms = resolveInitialComms(m2);
+          }
+          await fetchWorkspace(currentPage);
+        }
+      } catch (_) {}
+    };
+  }
+}
+
+bootstrap();
+</script>
+</body>
+</html>

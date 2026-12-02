@@ -97,8 +97,35 @@ jobs:
       run: |
         pytest -v
 
+  test-edit-core-comm:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: edit_core_comm
+    steps:
+    - uses: actions/checkout@v4
+    - name: Set up Python 3.12
+      uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Install package and test dependencies
+      run: |
+        python -m pip install --upgrade pip
+        python -m pip install "git+https://github.com/sanskrit-coders/doc_curation.git"
+        python -m pip install -e ../pull_requests -e ../local_diff -e . pytest httpx build
+    - name: Test imports and CLI
+      run: |
+        python -c "import edit_core_comm; print(len(edit_core_comm.__all__))"
+        edit-core-comm --help >/dev/null
+    - name: Build distribution
+      run: |
+        python -m build
+    - name: Run pytest
+      run: |
+        pytest -v
+
   publish:
-    needs: [ build, build-local-diff, test-pada-svara ]
+    needs: [ build, build-local-diff, test-pada-svara, test-edit-core-comm ]
     if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/master' || github.event_name == 'release' || startsWith(github.ref, 'refs/tags/v'))
     runs-on: ubuntu-latest
     steps:

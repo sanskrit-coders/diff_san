@@ -85,6 +85,15 @@ pada_svara --dir /path/to/vedAH_yajuH/content/maitrAyaNIyam/saMhitA/sarva-prastu
 
 ![Scoped Git Diff Modal](vishvAsa/pada_svara/docs/screenshots/file_diff_modal.png)
 
+### [`edit_core_comm/`](edit_core_comm/README.md) (`edit-core-comm`)
+
+Focused editor showing `विश्वास-प्रस्तुतिः` side-by-side with selected commentaries across inline (`sarva-prastutiH`) and `js_include`-backed (`vishvAsa-prastutiH/`, `sarvASh_TIkAH/`) Vishvasa corpora, saving edits to the authoritative source blocks with transitive prefill sync and one-click `local-diff-san` launch links:
+
+```bash
+pip install -e ./edit_core_comm
+edit-core-comm /path/to/vishvAsa/mahAbhAratam/.../01_arjuna-viShAda-yogaH
+```
+
 ## IDE Integrations
 
 Launch [`local-diff-san`](local_diff/README.md) directly from IDE context menus (diff selected files/folders against `HEAD`, or compare two selected files):
