@@ -17,9 +17,11 @@ from pada_svara.review import (
   insert_feedback_for_item,
   load_review_state,
   resolve_goldendict_lookup,
+  restore_substituted_canonical_rk,
   save_review_state,
   scan_directory,
   submit_review_item,
+  substitute_canonical_rk_for_item,
   vishvasa_rel_path,
 )
 from pada_svara.review_gui import create_app, main, open_in_goldendict, open_in_intellij
@@ -43,8 +45,10 @@ __all__ = [
   "open_in_goldendict",
   "open_in_intellij",
   "resolve_goldendict_lookup",
+  "restore_substituted_canonical_rk",
   "save_review_state",
   "scan_directory",
   "submit_review_item",
+  "substitute_canonical_rk_for_item",
   "vishvasa_rel_path",
 ]

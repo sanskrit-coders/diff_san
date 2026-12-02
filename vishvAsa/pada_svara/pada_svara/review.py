@@ -392,6 +392,98 @@ def _paired_static_sibling(fp: str, from_layer: str, to_layer: str) -> str | Non
   return cand if os.path.isfile(cand) else None
 
 
+_CANONICAL_PARALLEL_RK_TREES: tuple[tuple[str, str], ...] = (
+  ("/vedAH_Rk/static/shAkalam/saMhitA/vishvAsa-prastutiH/", "शाकलम् (ऋक्)"),
+  ("/vedAH/static/atharva/shaunakam/rUDha-saMhitA/vishvAsa-prastutiH/", "शौनकम् (अथर्व)"),
+  ("/vedAH_yajuH/static/vAjasaneyam/mAdhyandinam/saMhitA/Rk/vishvAsa-prastutiH/", "माध्यन्दिनम् (ऋक्)"),
+  ("/vedAH_yajuH/static/vAjasaneyam/kANvam/saMhitA/Rk/vishvAsa-prastutiH/", "काण्वम् (ऋक्)"),
+  ("/vedAH_yajuH/static/taittirIyam/sArasvata-vibhAgaH/saMhitA/Rk/vishvAsa-prastutiH/", "तैत्तिरीय-संहिता (ऋक्)"),
+  ("/vedAH_yajuH/static/taittirIyam/sArasvata-vibhAgaH/brAhmaNam/Rk/vishvAsa-prastutiH/", "तैत्तिरीय-ब्राह्मणम् (ऋक्)"),
+)
+_RV_INHERITED_REF_RE = re.compile(r"Non-differing pada-s.*?\bRV[- ](\d+)\.(\d+)\.(\d+)\b")
+
+
+def _canonical_parallel_rk_label(vp_path: str, hugo_base_dir: str | None = None) -> str:
+  norm_p = "/" + os.path.normpath(vp_path).replace("\\", "/").lstrip("/")
+  rel_p = ("/" + vishvasa_rel_path(vp_path, hugo_base_dir).replace("\\", "/").lstrip("/")) if hugo_base_dir else ""
+  for prefix, label in _CANONICAL_PARALLEL_RK_TREES:
+    if prefix in norm_p or (rel_p and rel_p.startswith(prefix)):
+      return label
+  return ""
+
+
+def _resolve_rv_ref_to_vp(pp_body: str, hugo_base_dir: str | None = None) -> str | None:
+  if not pp_body or not hugo_base_dir:
+    return None
+  m = _RV_INHERITED_REF_RE.search(pp_body)
+  if not m:
+    return None
+  mandala, sukta, rk = int(m.group(1)), int(m.group(2)), int(m.group(3))
+  pat = os.path.join(
+    hugo_base_dir,
+    "vedAH_Rk",
+    "static",
+    "shAkalam",
+    "saMhitA",
+    "vishvAsa-prastutiH",
+    f"{mandala:02d}",
+    f"{sukta:03d}",
+    f"{rk:02d}_*.md",
+  )
+  matches = sorted(glob.glob(pat))
+  for cand in matches:
+    if os.path.isfile(cand):
+      return cand
+  return None
+
+
+def _resolve_canonical_parallel_rk(
+  candidate_tk_files: Sequence[str],
+  *,
+  vp_file: str | None = None,
+  pp_body: str = "",
+  hugo_base_dir: str | None = None,
+  static_vp_cache: dict[str, tuple[str, str]] | None = None,
+) -> tuple[str | None, str, str]:
+  """Find a parallel canonically accented ``vishvAsa-prastutiH`` mantra distinct from ``vp_file``."""
+  norm_vp = os.path.normpath(vp_file) if vp_file else ""
+  vp_cands: list[str] = []
+  seen_tk: set[str] = set()
+  ordered_tks = sorted(
+    (os.path.normpath(p) for p in candidate_tk_files if p),
+    key=lambda p: (0 if "/shAkalam/saMhitA/" in p.replace("\\", "/") else 1),
+  )
+  for tk_fp in ordered_tks:
+    if tk_fp in seen_tk:
+      continue
+    seen_tk.add(tk_fp)
+    sib_vp = _paired_static_sibling(tk_fp, "sarvASh_TIkAH", "vishvAsa-prastutiH")
+    if sib_vp:
+      vp_cands.append(sib_vp)
+  rv_fallback = _resolve_rv_ref_to_vp(pp_body, hugo_base_dir)
+  if rv_fallback:
+    vp_cands.append(rv_fallback)
+
+  for cand in vp_cands:
+    norm_c = os.path.normpath(cand)
+    if norm_vp and norm_c == norm_vp:
+      continue
+    label = _canonical_parallel_rk_label(norm_c, hugo_base_dir)
+    if not label:
+      continue
+    if static_vp_cache is not None:
+      if norm_c not in static_vp_cache:
+        static_vp_cache[norm_c] = _extract_static_vp_body(norm_c)
+      p_sum, p_body = static_vp_cache[norm_c]
+    else:
+      p_sum, p_body = _extract_static_vp_body(norm_c)
+    p_clean = p_body.strip()
+    if not p_clean or "यन्त्र-स्वरः" in p_sum or not reconciler.has_us_accents(p_clean):
+      continue
+    return norm_c, label, p_clean
+  return None, "", ""
+
+
 def _strip_js_include_spans(body: str) -> str:
   """Remove nested ``<div class="js_include" ...>...</div>`` spans so a wrapper keeps only its own prose."""
   if "js_include" not in body.lower():
@@ -487,6 +579,9 @@ class _ClusterSpec:
   pp_shAkha_label: str | None
   mula_preview: str
   host_files: list[str] = dataclasses.field(default_factory=list)
+  parallel_rk_file: str | None = None
+  parallel_rk_label: str = ""
+  parallel_rk_text: str = ""
 
 
 @dataclasses.dataclass
@@ -517,6 +612,9 @@ class ReviewItem:
   mula_preview: str
   existing_feedback: str
   feedback_target: str  # "pp" | "vp" | ""
+  parallel_rk_file: str | None = None
+  parallel_rk_label: str = ""
+  parallel_rk_text: str = ""
 
   def to_dict(
     self,
@@ -593,6 +691,10 @@ class ReviewItem:
       "pp_context_after": ctx_after,
       "pp_all_lines": lines,
       "mula_preview": self.mula_preview,
+      "parallel_rk_file": self.parallel_rk_file,
+      "parallel_rk_rel": vishvasa_rel_path(self.parallel_rk_file, hugo_base_dir) if self.parallel_rk_file else "",
+      "parallel_rk_label": self.parallel_rk_label,
+      "parallel_rk_text": self.parallel_rk_text,
       "existing_feedback": self.existing_feedback,
       "feedback_target": self.feedback_target,
       "decision": decision,
@@ -769,6 +871,9 @@ def _align_cluster_to_items(
           pp_lines=pp_lines,
           pp_target_idx=ii,
           mula_preview=spec.mula_preview,
+          parallel_rk_file=spec.parallel_rk_file,
+          parallel_rk_label=spec.parallel_rk_label,
+          parallel_rk_text=spec.parallel_rk_text,
           existing_feedback=existing_fb,
           feedback_target="pp" if spec.pp_file else "vp",
         )
@@ -878,6 +983,9 @@ def _align_cluster_to_items(
         pp_lines=pp_lines,
         pp_target_idx=target_ii,
         mula_preview=spec.mula_preview,
+        parallel_rk_file=spec.parallel_rk_file,
+        parallel_rk_label=spec.parallel_rk_label,
+        parallel_rk_text=spec.parallel_rk_text,
         existing_feedback=existing_fb,
         feedback_target=fb_target,
       )
@@ -929,6 +1037,8 @@ def _extract_clusters_from_static_sarvash(
   *,
   vp_file_override: str | None = None,
   host_files: Sequence[str] = (),
+  hugo_base_dir: str | None = None,
+  static_vp_cache: dict[str, tuple[str, str]] | None = None,
 ) -> list[_ClusterSpec]:
   pp_blocks, mula_preview = _extract_pp_blocks_from_file(fp)
   vp_file = vp_file_override or _paired_static_sibling(fp, "sarvASh_TIkAH", "vishvAsa-prastutiH")
@@ -940,6 +1050,13 @@ def _extract_clusters_from_static_sarvash(
     return []
 
   selected_pps = _filter_pp_blocks_for_shAkha(pp_blocks, vp_file or fp)
+  par_file, par_label, par_text = _resolve_canonical_parallel_rk(
+    [fp],
+    vp_file=vp_file,
+    pp_body=(selected_pps[0][1] if selected_pps else ""),
+    hugo_base_dir=hugo_base_dir,
+    static_vp_cache=static_vp_cache,
+  )
   specs: list[_ClusterSpec] = []
   for pp_hdr, pp_body, pp_idx in selected_pps[:1]:
     shAkha, _, _ = reconciler.parse_padapatha_header(pp_hdr)
@@ -959,6 +1076,9 @@ def _extract_clusters_from_static_sarvash(
         pp_shAkha_label=shAkha,
         mula_preview=mula_preview,
         host_files=list(host_files),
+        parallel_rk_file=par_file,
+        parallel_rk_label=par_label,
+        parallel_rk_text=par_text,
       )
     )
   if not specs:
@@ -978,6 +1098,9 @@ def _extract_clusters_from_static_sarvash(
         pp_shAkha_label=None,
         mula_preview=mula_preview,
         host_files=list(host_files),
+        parallel_rk_file=par_file,
+        parallel_rk_label=par_label,
+        parallel_rk_text=par_text,
       )
     )
   return specs
@@ -989,6 +1112,7 @@ def _extract_clusters_from_content_or_mixed(
   hugo_base_dir: str,
   *,
   extra_vp_to_tk: dict[str, list[str]] | None = None,
+  composite_targets_out: list[str] | None = None,
 ) -> list[_ClusterSpec]:
   """Extract ``(विश्वास-प्रस्तुतिः, पद-पाठः)`` clusters across inline blocks and ``js_include`` wrappers."""
   all_inc = _find_all_js_include_blocks(txt)
@@ -1002,10 +1126,31 @@ def _extract_clusters_from_content_or_mixed(
       resolved_cache[u] = include_seeker.resolve_include_file_path(u, hugo_base_dir, fp)
     return resolved_cache[u]
 
+  # Whole-file includes (neither vishvAsa-prastutiH nor sarvASh_TIkAH) own their own clusters
+  # on disk; skip their prefilled markup here and scan the target file directly instead.
+  norm_fp = os.path.normpath(fp)
+  composite_inc_spans: list[tuple[int, int]] = []
+  for inc_blk in all_inc:
+    u = inc_blk.url.strip()
+    if "/vishvAsa-prastutiH/" in u or "/sarvASh_TIkAH/" in u:
+      continue
+    tgt = _res_url(u)
+    if tgt and os.path.isfile(tgt):
+      norm_tgt = os.path.normpath(tgt)
+      if norm_tgt != norm_fp:
+        composite_inc_spans.append((inc_blk.start, inc_blk.end))
+        if composite_targets_out is not None and norm_tgt not in composite_targets_out:
+          composite_targets_out.append(norm_tgt)
+
+  def _inside_composite_inc(start: int, end: int) -> bool:
+    return any(cs <= start and end <= ce for cs, ce in composite_inc_spans)
+
   # Collect ordered block events from leaf <details> plus any unfilled empty leaf js_includes
   events: list[dict[str, Any]] = []
   leaf_spans: list[tuple[int, int]] = []
   for blk in _iter_plain_leaf_details(txt):
+    if _inside_composite_inc(blk.start, blk.end):
+      continue
     inc_blk = include_seeker.innermost_js_include(blk.start, all_inc)
     inc_url = inc_blk.url.strip() if inc_blk else None
     src_file = _res_url(inc_url) if inc_url else fp
@@ -1023,6 +1168,8 @@ def _extract_clusters_from_content_or_mixed(
   for inc_blk in all_inc:
     s, e, u = inc_blk.start, inc_blk.end, inc_blk.url.strip()
     if "/vishvAsa-prastutiH/" not in u and "/sarvASh_TIkAH/" not in u:
+      continue
+    if _inside_composite_inc(s, e):
       continue
     if any(s <= ls and le <= e for ls, le in leaf_spans):
       continue
@@ -1045,6 +1192,15 @@ def _extract_clusters_from_content_or_mixed(
       if tgt not in static_pp_cache:
         static_pp_cache[tgt] = _extract_pp_blocks_from_file(tgt)
       p_list, _ = static_pp_cache[tgt]
+      if not p_list:
+        events.append({
+          "start": s,
+          "end": e,
+          "hdr": "",
+          "body": "",
+          "src_file": tgt,
+          "inc_url": u,
+        })
       for ph, pb, _ in p_list:
         events.append({
           "start": s,
@@ -1092,16 +1248,18 @@ def _extract_clusters_from_content_or_mixed(
         "vp_inc_url": ev["inc_url"],
         "pps": [],
         "mulas": [],
+        "sarvas_files": [],
       }
       clusters_raw.append(cur)
       last_heading_pos = ev["start"]
-    elif hdr.startswith("पद-पाठः (यान्त्रिकः") or hdr.startswith("मूलम्"):
-      crossed_heading = any(last_heading_pos < hb < ev["start"] for hb in outer_headings)
-      if cur is not None and not crossed_heading:
-        if hdr.startswith("पद-पाठः (यान्त्रिकः"):
-          cur["pps"].append(ev)
-        else:
-          cur["mulas"].append(ev)
+    elif cur is not None and not any(last_heading_pos < hb < ev["start"] for hb in outer_headings):
+      if ev.get("inc_url") and "/sarvASh_TIkAH/" in ev["inc_url"] and ev.get("src_file") and os.path.isfile(ev["src_file"]):
+        if ev["src_file"] not in cur["sarvas_files"]:
+          cur["sarvas_files"].append(ev["src_file"])
+      if hdr.startswith("पद-पाठः (यान्त्रिकः"):
+        cur["pps"].append(ev)
+      elif hdr.startswith("मूलम्"):
+        cur["mulas"].append(ev)
 
   specs: list[_ClusterSpec] = []
   for c_idx, cl in enumerate(clusters_raw):
@@ -1176,6 +1334,16 @@ def _extract_clusters_from_content_or_mixed(
     sec_h = _nearest_heading(txt, cl["start"])
     mula_preview = "\n".join(mula_strs[:3])
 
+    extra_tks = (extra_vp_to_tk.get(os.path.normpath(vp_file), []) if (extra_vp_to_tk and vp_file) else [])
+    cand_tks = [c[2] for c in pp_cands if c[2]] + list(cl["sarvas_files"]) + list(extra_tks)
+    par_file, par_label, par_text = _resolve_canonical_parallel_rk(
+      cand_tks,
+      vp_file=vp_file,
+      pp_body=(pp_cands[0][1] if pp_cands else ""),
+      hugo_base_dir=hugo_base_dir,
+      static_vp_cache=static_vp_cache,
+    )
+
     emitted_for_cl = False
     for ph, pb, pf, pidx, pis_inline, _ in pp_cands[:1]:
       shAkha, _, _ = reconciler.parse_padapatha_header(ph)
@@ -1196,6 +1364,9 @@ def _extract_clusters_from_content_or_mixed(
           pp_shAkha_label=shAkha,
           mula_preview=mula_preview,
           host_files=[fp] if (cl["vp_inc_url"] is not None or not pis_inline) else [],
+          parallel_rk_file=par_file,
+          parallel_rk_label=par_label,
+          parallel_rk_text=par_text,
         )
       )
 
@@ -1216,6 +1387,9 @@ def _extract_clusters_from_content_or_mixed(
           pp_shAkha_label=None,
           mula_preview=mula_preview,
           host_files=[fp] if cl["vp_inc_url"] is not None else [],
+          parallel_rk_file=par_file,
+          parallel_rk_label=par_label,
+          parallel_rk_text=par_text,
         )
       )
   return specs
@@ -1237,9 +1411,13 @@ def _build_host_include_index(
         break
     content_parts = list(norm_parts)
     content_parts[st_idx] = "content"
-    sib_content = os.path.join(*content_parts)
-    if os.path.isdir(sib_content) and sib_content not in scan_roots:
-      scan_roots.append(sib_content)
+    cand_list = [content_parts]
+    if len(content_parts) > st_idx + 1 and content_parts[-1] in ("Rk", "yajuH", "mantraH"):
+      cand_list.append(content_parts[:-1])
+    for cand_parts in cand_list:
+      sib_content = os.path.join(*cand_parts)
+      if os.path.isdir(sib_content) and sib_content not in scan_roots:
+        scan_roots.append(sib_content)
 
   file_to_hosts: dict[str, list[str]] = {}
   vp_to_paired_tk: dict[str, list[str]] = {}
@@ -1298,6 +1476,10 @@ def scan_directory(dir_path: str) -> dict[str, Any]:
 
   all_items: list[ReviewItem] = []
   seen_ids: dict[str, ReviewItem] = {}
+  scan_vp_cache: dict[str, tuple[str, str]] = {}
+  comp_host_map: dict[str, list[str]] = {}
+  pending_files: list[str] = list(md_files)
+  visited_files: set[str] = set()
 
   def _append_specs(specs: Sequence[_ClusterSpec], display_fp: str) -> None:
     for sp in specs:
@@ -1305,7 +1487,8 @@ def scan_directory(dir_path: str) -> dict[str, Any]:
       for it in items:
         for ref_f in (it.vp_file, it.pp_file):
           if ref_f:
-            for hf in file_to_hosts.get(os.path.normpath(ref_f), []):
+            norm_ref = os.path.normpath(ref_f)
+            for hf in (*file_to_hosts.get(norm_ref, ()), *comp_host_map.get(norm_ref, ())):
               if hf not in it.host_files and hf != os.path.normpath(it.vp_file or "") and hf != os.path.normpath(it.pp_file or ""):
                 it.host_files.append(hf)
         if it.item_id in seen_ids:
@@ -1317,9 +1500,25 @@ def scan_directory(dir_path: str) -> dict[str, Any]:
         seen_ids[it.item_id] = it
         all_items.append(it)
 
-  for fp in md_files:
-    if not os.path.isfile(fp):
+  def _enqueue_composite_targets(host_fp: str, targets: Sequence[str]) -> None:
+    norm_host = os.path.normpath(host_fp)
+    for tgt in targets:
+      norm_tgt = os.path.normpath(tgt)
+      if norm_tgt != norm_host:
+        hosts_for_tgt = comp_host_map.setdefault(norm_tgt, [])
+        if norm_host not in hosts_for_tgt:
+          hosts_for_tgt.append(norm_host)
+      if norm_tgt not in visited_files and os.path.basename(norm_tgt) not in ("_index.md", "file_list.md"):
+        pending_files.append(norm_tgt)
+
+  scan_idx = 0
+  while scan_idx < len(pending_files):
+    fp = pending_files[scan_idx]
+    scan_idx += 1
+    norm_fp = os.path.normpath(fp)
+    if norm_fp in visited_files or not os.path.isfile(fp):
       continue
+    visited_files.add(norm_fp)
     base = os.path.basename(fp)
     if base in ("_index.md", "file_list.md"):
       continue
@@ -1331,19 +1530,22 @@ def scan_directory(dir_path: str) -> dict[str, Any]:
       vp_raw = open(sib_vp, encoding="utf-8", errors="ignore").read()
       if "[[" not in vp_raw:
         continue
-      specs = _extract_clusters_from_static_sarvash(fp)
+      specs = _extract_clusters_from_static_sarvash(fp, hugo_base_dir=hugo_base, static_vp_cache=scan_vp_cache)
       _append_specs(specs, sib_vp)
     elif "/vishvAsa-prastutiH/" in fp:
       txt = open(fp, encoding="utf-8", errors="ignore").read()
       if "[[" not in txt and "js_include" not in txt:
         continue
       if "js_include" in txt:
+        comp_tgts: list[str] = []
         inc_specs = _extract_clusters_from_content_or_mixed(
           fp,
           txt,
           hugo_base,
           extra_vp_to_tk=vp_to_paired_tk,
+          composite_targets_out=comp_tgts,
         )
+        _enqueue_composite_targets(fp, comp_tgts)
         _append_specs(inc_specs, fp)
 
       vh, own_vb = _extract_static_vp_body(fp)
@@ -1356,10 +1558,10 @@ def scan_directory(dir_path: str) -> dict[str, Any]:
         continue
       specs: list[_ClusterSpec] = []
       if sib_pp:
-        specs = _extract_clusters_from_static_sarvash(sib_pp, vp_file_override=fp)
+        specs = _extract_clusters_from_static_sarvash(sib_pp, vp_file_override=fp, hugo_base_dir=hugo_base, static_vp_cache=scan_vp_cache)
       else:
         for tk_fp in vp_to_paired_tk.get(os.path.normpath(fp), []):
-          specs = _extract_clusters_from_static_sarvash(tk_fp, vp_file_override=fp)
+          specs = _extract_clusters_from_static_sarvash(tk_fp, vp_file_override=fp, hugo_base_dir=hugo_base, static_vp_cache=scan_vp_cache)
           if specs:
             break
       if not specs:
@@ -1383,9 +1585,17 @@ def scan_directory(dir_path: str) -> dict[str, Any]:
       _append_specs(specs, fp)
     else:
       txt = open(fp, encoding="utf-8", errors="ignore").read()
-      if "[[" not in txt and ("js_include" not in txt or "vishvAsa-prastutiH" not in txt):
+      if "[[" not in txt and "js_include" not in txt:
         continue
-      specs = _extract_clusters_from_content_or_mixed(fp, txt, hugo_base, extra_vp_to_tk=vp_to_paired_tk)
+      comp_tgts = []
+      specs = _extract_clusters_from_content_or_mixed(
+        fp,
+        txt,
+        hugo_base,
+        extra_vp_to_tk=vp_to_paired_tk,
+        composite_targets_out=comp_tgts,
+      )
+      _enqueue_composite_targets(fp, comp_tgts)
       _append_specs(specs, fp)
 
   # Collect git repo roots and batch git status across all referenced files
@@ -1478,6 +1688,14 @@ def compute_file_summaries(scan_data: dict[str, Any], state: dict[str, Any]) -> 
   hugo_base: str | None = scan_data.get("hugo_base_dir")
 
   by_file: dict[str, dict[str, int]] = {}
+  substituted_map: dict[str, int] = {
+    os.path.normpath(k): int(v)
+    for k, v in (scan_data.get("substituted_counts") or {}).items()
+    if v
+  }
+  for rf, sub_n in substituted_map.items():
+    if sub_n > 0:
+      by_file.setdefault(rf, {"accepted": 0, "rejected": 0, "pending": 0, "hold": 0, "with_feedback": 0, "total": 0})
   for it in items:
     dec = decisions.get(it.item_id, "pending")
     if dec not in _VALID_DECISIONS:
@@ -1510,7 +1728,7 @@ def compute_file_summaries(scan_data: dict[str, Any], state: dict[str, Any]) -> 
     counts = by_file[rf]
     xy = file_statuses.get(rf, "clean")
     dirty = xy != "clean"
-    resolved = counts["accepted"] + counts["rejected"]
+    resolved = counts["accepted"] + counts["rejected"] + substituted_map.get(rf, 0)
     auto_marked = dirty and resolved > 0 and counts["pending"] == 0 and counts["hold"] == 0 and counts["with_feedback"] == 0
     if rf in overrides:
       marked = dirty and bool(overrides[rf])
@@ -1550,10 +1768,11 @@ def _sync_prefills_for_edited(
     if r and os.path.isdir(r)
   ]
   static_edited = [f for f in edited_files if "/static/" in f]
-  if static_edited and roots:
+  sync_targets = static_edited if static_edited else (list(edited_files) if item.host_files else [])
+  if sync_targets and roots:
     refreshed = include_transformer.surgical_prefill_transitive(
       list(dict.fromkeys(roots)),
-      static_edited,
+      sync_targets,
       hugo_base_dir=hugo_base_dir,
       only_if_prefilled=True,
       require_balanced_tags=True,
@@ -1687,7 +1906,7 @@ def apply_vp_decision_for_item(
           new_txt = txt[:ts] + rep + txt[te:]
           fallback_used = True
   else:
-    for vm in _iter_plain_leaf_details(txt):
+    for vm in _iter_plain_leaf_details(txt, skip_js_includes=True):
       if not vm.title.startswith("विश्वास-प्रस्तुतिः"):
         continue
       vb_raw = vm.body_raw
@@ -1789,7 +2008,7 @@ def insert_feedback_for_item(
     txt = open(fp, encoding="utf-8").read()
     pp_matches = [
       blk
-      for blk in _iter_plain_leaf_details(txt)
+      for blk in _iter_plain_leaf_details(txt, skip_js_includes=True)
       if blk.title.startswith("पद-पाठः (यान्त्रिकः")
     ]
     if not (0 <= item.pp_block_idx < len(pp_matches)):
@@ -1848,7 +2067,7 @@ def insert_feedback_for_item(
         else:
           vp_blocks = [
             blk
-            for blk in _iter_plain_leaf_details(txt)
+            for blk in _iter_plain_leaf_details(txt, skip_js_includes=True)
             if blk.title.startswith("विश्वास-प्रस्तुतिः")
           ]
           for vm in vp_blocks:
@@ -1887,7 +2106,7 @@ def insert_feedback_for_item(
       else:
         vp_blocks = [
           blk
-          for blk in _iter_plain_leaf_details(txt)
+          for blk in _iter_plain_leaf_details(txt, skip_js_includes=True)
           if blk.title.startswith("विश्वास-प्रस्तुतिः")
         ]
         for vm in vp_blocks:
@@ -1926,7 +2145,7 @@ def insert_feedback_for_item(
         rescan_tokens=True,
       )
     else:
-      for vm in _iter_plain_leaf_details(new_txt):
+      for vm in _iter_plain_leaf_details(new_txt, skip_js_includes=True):
         if vm.title.startswith("विश्वास-प्रस्तुतिः"):
           vb_inner = vm.body_raw.strip("\n")
           if _strip_feedback_for_compare(vb_inner) == _strip_feedback_for_compare(old_vp_snap):
@@ -2037,6 +2256,159 @@ def submit_review_item(
 
 def _strip_feedback_for_compare(s: str) -> str:
   return re.sub(r"\s*\+\+\+[^\n+]*?!![^\n+]*?\+\+\+", "", s).strip()
+
+
+def canonical_rk_url(rk_file: str, hugo_base_dir: str = "/home/vvasuki/gitland/vishvAsa") -> str:
+  """Return Hugo site-relative ``/repo/...`` URL for a canonical ``static/`` Ṛk file."""
+  rel = vishvasa_rel_path(rk_file, hugo_base_dir).replace("\\", "/").lstrip("/")
+  if "/static/" in "/" + rel:
+    repo_part, rest = rel.split("/static/", 1)
+    return f"/{repo_part}/{rest}"
+  return f"/{rel}"
+
+
+def _render_canonical_rk_stub(url: str, *, heading_level: int = 3, nested_vp: bool = False) -> str:
+  if nested_vp:
+    return f'<div class="js_include" includetitle="false" newlevelforh1="{heading_level}" unfilled url="{url}"></div>'
+  return (
+    f'<div class="js_include" newlevelforh1="{heading_level}" title="विश्वास-प्रस्तुतिः" unfilled url="{url}">\n'
+    f'<details open><summary><h{heading_level}>विश्वास-प्रस्तुतिः …{{Loading}}…</h{heading_level}></summary>\n'
+    f"</details>\n"
+    f"</div>"
+  )
+
+
+def _heading_level_at(txt: str, pos: int) -> int:
+  hs = section_helper.find_headings(
+    txt[:pos],
+    skip_details=True,
+    skip_js_includes=True,
+    skip_frontmatter=False,
+    skip_fenced_code=False,
+  )
+  enc_lvl = hs[-1].level if hs else 0
+  return min(6, (enc_lvl + 1) if enc_lvl > 0 else 2)
+
+
+def substitute_canonical_rk_for_item(
+  item: ReviewItem,
+  *,
+  sync_prefills: bool = True,
+  hugo_base_dir: str = "/home/vvasuki/gitland/vishvAsa",
+  scan_dir: str | None = None,
+) -> dict[str, Any]:
+  """Replace ``item``'s ``विश्वास-प्रस्तुतिः`` block with a prefilled canonical ``js_include``."""
+  par_fp = item.parallel_rk_file
+  if not par_fp or not os.path.isfile(par_fp):
+    raise ValueError("No parallel canonically accented Ṛk file is linked for this item.")
+  fp = os.path.normpath(item.vp_file or item.display_file)
+  if not fp or not os.path.isfile(fp):
+    raise FileNotFoundError(f"Target विश्वास-प्रस्तुतिः file not found: {fp}")
+  if fp == os.path.normpath(par_fp):
+    raise ValueError("Target file already is the canonical Ṛk file.")
+
+  par_url = canonical_rk_url(par_fp, hugo_base_dir)
+  orig_txt = open(fp, encoding="utf-8").read()
+  old_body = item.vp_raw_body
+  new_txt: str | None = None
+
+  if "/vishvAsa-prastutiH/" in fp:
+    fm, body = _strip_frontmatter(orig_txt)
+    stripped = body.strip()
+    top_blocks = details_common.parse_details(
+      stripped, skip_js_includes=False, recursive=False, require_summary=True
+    )
+    h1_lvl = _heading_level_at(orig_txt, len(fm))
+    stub = _render_canonical_rk_stub(par_url, heading_level=h1_lvl, nested_vp=True)
+    if (
+      len(top_blocks) == 1
+      and top_blocks[0].start == 0
+      and top_blocks[0].end == len(stripped)
+      and "<" not in top_blocks[0].title
+      and top_blocks[0].title.startswith("विश्वास-प्रस्तुतिः")
+    ):
+      body_only = orig_txt[len(fm) :]
+      lead_ws = body_only[: len(body_only) - len(body_only.lstrip())]
+      trail_ws = body_only[len(body_only.rstrip()) :] or "\n"
+      new_txt = f"{fm}{lead_ws}{stub}{trail_ws}"
+    elif old_body in orig_txt:
+      new_txt = orig_txt.replace(old_body, stub, 1)
+    elif old_body.strip() and old_body.strip() in orig_txt:
+      new_txt = orig_txt.replace(old_body.strip(), stub, 1)
+  else:
+    for vm in _iter_plain_leaf_details(orig_txt, skip_js_includes=True):
+      if not vm.title.startswith("विश्वास-प्रस्तुतिः"):
+        continue
+      vb_cmp = vm.body_raw.strip("\n")
+      if vb_cmp == old_body or _strip_feedback_for_compare(vb_cmp) == _strip_feedback_for_compare(old_body):
+        h1_lvl = _heading_level_at(orig_txt, vm.start)
+        stub = _render_canonical_rk_stub(par_url, heading_level=h1_lvl, nested_vp=False)
+        new_txt = orig_txt[: vm.start] + stub + orig_txt[vm.end :]
+        break
+
+  if new_txt is None:
+    raise ValueError(
+      f"Could not locate target विश्वास-प्रस्तुतिः block in {fp} (file changed on disk — press Ctrl+R to rescan)"
+    )
+
+  prefilled_txt, n_pref = include_transformer.surgical_prefill_content(
+    new_txt,
+    fp,
+    url_filter=lambda u, target_url=par_url: u == target_url,
+    hugo_base_dir=hugo_base_dir,
+    only_if_empty=False,
+    only_if_prefilled=False,
+  )
+  if n_pref > 0 and include_seeker.has_balanced_tags(prefilled_txt):
+    new_txt = prefilled_txt
+
+  if not include_seeker.has_balanced_tags(new_txt):
+    raise RuntimeError(f"Refused canonical Ṛk substitution that would unbalance tags in {fp}")
+
+  with open(fp, "w", encoding="utf-8") as fh:
+    fh.write(new_txt)
+
+  edited_files = [fp]
+  refreshed_hosts = (
+    _sync_prefills_for_edited(edited_files, item, hugo_base_dir=hugo_base_dir, scan_dir=scan_dir)
+    if sync_prefills
+    else []
+  )
+  return {
+    "file_path": fp,
+    "canonical_url": par_url,
+    "orig_txt": orig_txt,
+    "post_txt": new_txt,
+    "edited_files": edited_files,
+    "refreshed_hosts": refreshed_hosts,
+  }
+
+
+def restore_substituted_canonical_rk(
+  *,
+  file_path: str,
+  orig_txt: str,
+  expected_post_txt: str,
+  item: ReviewItem,
+  sync_prefills: bool = True,
+  hugo_base_dir: str = "/home/vvasuki/gitland/vishvAsa",
+  scan_dir: str | None = None,
+) -> dict[str, Any]:
+  """Revert an earlier ``substitute_canonical_rk_for_item`` edit if the file is unmodified since."""
+  fp = os.path.normpath(file_path)
+  if not os.path.isfile(fp):
+    raise FileNotFoundError(f"Target file not found for undo: {fp}")
+  cur_txt = open(fp, encoding="utf-8").read()
+  if cur_txt != expected_post_txt:
+    raise ValueError(f"Cannot undo substitution: {fp} was modified afterwards.")
+  with open(fp, "w", encoding="utf-8") as fh:
+    fh.write(orig_txt)
+  refreshed_hosts = (
+    _sync_prefills_for_edited([fp], item, hugo_base_dir=hugo_base_dir, scan_dir=scan_dir)
+    if sync_prefills
+    else []
+  )
+  return {"edited_files": [fp], "refreshed_hosts": refreshed_hosts}
 
 
 def commit_marked_files(

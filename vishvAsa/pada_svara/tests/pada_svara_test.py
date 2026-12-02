@@ -852,6 +852,15 @@ def test_review_gui_embedded_js_syntax(tmp_path: Path):
   + '  if (crossRepoOut.includes("mula-details") || crossRepoOut.includes("mula-box") || crossRepoOut.includes("<summary style=\\"cursor:pointer; color:var(--muted);\\">मूलम्</summary>")) {\n'
   + '    throw new Error("mUlam dropdown should be removed from cards: " + crossRepoOut);\n'
   + '  }\n'
+  + '  const parRkOut = renderOneCardHtml(Object.assign({}, data.items[0], {\n'
+  + '    parallel_rk_file: "/tmp/vedAH_Rk/static/shAkalam/saMhitA/vishvAsa-prastutiH/08/045/37_ko_nu.md",\n'
+  + '    parallel_rk_rel: "vedAH_Rk/static/shAkalam/saMhitA/vishvAsa-prastutiH/08/045/37_ko_nu.md",\n'
+  + '    parallel_rk_label: "शाकलम् (ऋक्)",\n'
+  + '    parallel_rk_text: "को᳓ नु᳓ मर्या अ᳓मिथितः",\n'
+  + '  }), 0, 0);\n'
+  + '  if (!parRkOut.includes(\'class="parallel-rk-box"\') || !parRkOut.includes("समानान्तर-ऋक् · शाकलम् (ऋक्)") || !parRkOut.includes("को᳓ नु᳓ मर्या अ᳓मिथितः") || !parRkOut.includes("openParallelRkInEditor(0, \'vscode\')") || !parRkOut.includes("substituteCanonicalRk(0)") || !parRkOut.includes("Alt+X") || (parRkOut.match(/class="card-tree-leaf"/g) || []).length !== 2) {\n'
+  + '    throw new Error("Parallel Rk block failed to render cleanly: " + parRkOut);\n'
+  + '  }\n'
   + '  const singleFileOut = renderOneCardHtml(Object.assign({}, data.items[0], {\n'
   + '    rel_path: "repoA/01.md",\n'
   + '    pp_file: null,\n'
@@ -871,6 +880,24 @@ def test_review_gui_embedded_js_syntax(tmp_path: Path):
   + '  // Reload button reloads UI via window.location.reload()\n'
   + '  reloadUi();\n'
   + '  if (reloadedCount !== 1) throw new Error("reloadUi did not call window.location.reload()");\n'
+  + '  // Alt+X invokes /api/substitute_rk for focused item with parallel_rk_file, and Ctrl+Z calls /api/undo_substitute\n'
+  + '  const prevFetch = global.fetch;\n'
+  + '  const subCalls = [];\n'
+  + '  global.fetch = async (url, opts) => {\n'
+  + '    subCalls.push({ url, body: opts && opts.body });\n'
+  + '    if (url === "/api/substitute_rk") return { ok: true, json: async () => ({ backup_id: "sub_99", canonical_url: "/vedAH_Rk/shAkalam/saMhitA/vishvAsa-prastutiH/08/045/37_ko_nu.md", substituted_item_ids: ["abc123"], summary: data.summary }) };\n'
+  + '    if (url === "/api/undo_substitute") return { ok: true, json: async () => ({ restored_item_ids: ["abc123"], focus_item_id: "abc123", summary: data.summary }) };\n'
+  + '    return prevFetch(url, opts);\n'
+  + '  };\n'
+  + '  currentItems = [Object.assign({}, data.items[0], { parallel_rk_file: "/tmp/rk.md", parallel_rk_rel: "vedAH_Rk/static/shAkalam/saMhitA/vishvAsa-prastutiH/08/045/37_ko_nu.md", parallel_rk_text: "को᳓" })];\n'
+  + '  focusedIdx = 0;\n'
+  + '  listeners["keydown"]({ key: "x", code: "KeyX", altKey: true, ctrlKey: false, metaKey: false, shiftKey: false, target: { tagName: "BODY" }, preventDefault(){} });\n'
+  + '  await new Promise(r => setTimeout(r, 20));\n'
+  + '  if (!subCalls.some(c => c.url === "/api/substitute_rk" && c.body.includes(\'"item_id":"abc123"\'))) throw new Error("Alt+X did not invoke /api/substitute_rk: " + JSON.stringify(subCalls));\n'
+  + '  listeners["keydown"]({ key: "z", code: "KeyZ", altKey: false, ctrlKey: true, metaKey: false, shiftKey: false, target: { tagName: "BODY" }, preventDefault(){} });\n'
+  + '  await new Promise(r => setTimeout(r, 20));\n'
+  + '  if (!subCalls.some(c => c.url === "/api/undo_substitute" && c.body.includes(\'"backup_id":"sub_99"\'))) throw new Error("Ctrl+Z after Alt+X did not invoke /api/undo_substitute: " + JSON.stringify(subCalls));\n'
+  + '  global.fetch = prevFetch;\n'
   + '  // Ctrl+Z inside a text input must NOT hijack native text undo\n'
   + '  const lenBeforeTextUndo = fetchedCalls.length;\n'
   + '  listeners["keydown"]({ key: "z", ctrlKey: true, altKey: false, metaKey: false, shiftKey: false, target: { id: "fbInput_abc123", tagName: "INPUT", type: "text" }, preventDefault(){} });\n'
@@ -1344,6 +1371,7 @@ def test_kill_other_pada_svara_servers_and_main_order(tmp_path: Path, monkeypatc
   ps_th = _threading.Thread(target=ps_httpd.serve_forever, daemon=True)
   ps_th.start()
   try:
+    assert review_gui._find_free_port(ps_httpd.server_address[1]) != ps_httpd.server_address[1]
     reuse_calls: list[str] = []
     with monkeypatch.context() as mp:
       mp.setenv("DIFF_SAN_SERVER_REGISTRY_DIR", str(tmp_path / "ps_reg_live"))
@@ -1355,5 +1383,276 @@ def test_kill_other_pada_svara_servers_and_main_order(tmp_path: Path, monkeypatc
   finally:
     ps_httpd.shutdown()
     ps_httpd.server_close()
+
+
+def test_scan_resolves_parallel_canonical_rk_and_filters_noncanonical(tmp_path: Path):
+  from fastapi.testclient import TestClient
+  from pada_svara import review, review_gui
+
+  rk_vp = tmp_path / "vedAH_Rk" / "static" / "shAkalam" / "saMhitA" / "vishvAsa-prastutiH" / "08" / "045" / "37_ko_nu.md"
+  rk_vp.parent.mkdir(parents=True)
+  rk_vp.write_text("+++\ntitle = \"37\"\n+++\nको᳓ नु᳓ मर्या अ᳓मिथितः\n", encoding="utf-8")
+
+  rk_tk = tmp_path / "vedAH_Rk" / "static" / "shAkalam" / "saMhitA" / "sarvASh_TIkAH" / "08" / "045" / "37_ko_nu.md"
+  rk_tk.parent.mkdir(parents=True)
+  rk_tk.write_text(
+    "+++\ntitle = \"37\"\n+++\n<details><summary>पद-पाठः (यान्त्रिकः - तैत्तिरीयारण्यकम् - 1/1 व्यत्यस्त-स्वराः)</summary>\n\n"
+    "- नु → **नु᳓** (*RV*-1)\n"
+    "</details>\n",
+    encoding="utf-8",
+  )
+
+  ta_host = tmp_path / "vedAH_yajuH" / "content" / "taittirIyam" / "sArasvata-vibhAgaH" / "AraNyakam" / "sarva-prastutiH" / "01" / "03.md"
+  ta_host.parent.mkdir(parents=True)
+  ta_host.write_text(
+    "+++\ntitle = \"03\"\n+++\n"
+    "<details open><summary>विश्वास-प्रस्तुतिः - ऋक् (1/1 व्यत्यस्त-स्वराः)</summary>\n\n"
+    "को᳓ [[नु|नु᳓]] मर्या\n"
+    "</details>\n\n"
+    "<div class=\"js_include collapsed\" title=\"सर्वाष् टीकाः\" url=\"/vedAH_Rk/shAkalam/saMhitA/sarvASh_TIkAH/08/045/37_ko_nu.md\">\n"
+    "<details><summary>पद-पाठः (यान्त्रिकः - तैत्तिरीयारण्यकम् - 1/1 व्यत्यस्त-स्वराः)</summary>\n\n"
+    "- नु → **नु᳓** (*RV*-1)\n"
+    "</details>\n"
+    "</div>\n",
+    encoding="utf-8",
+  )
+
+  # Negative control: TA static Rk sibling must NOT be treated as canonically accented
+  ta_static_vp = tmp_path / "vedAH_yajuH" / "static" / "taittirIyam" / "sArasvata-vibhAgaH" / "AraNyakam" / "Rk" / "vishvAsa-prastutiH" / "01" / "01.md"
+  ta_static_vp.parent.mkdir(parents=True)
+  ta_static_vp.write_text("+++\ntitle = \"01\"\n+++\nअ᳓ग्निम्\n", encoding="utf-8")
+  ta_static_tk = tmp_path / "vedAH_yajuH" / "static" / "taittirIyam" / "sArasvata-vibhAgaH" / "AraNyakam" / "Rk" / "sarvASh_TIkAH" / "01" / "01.md"
+  ta_static_tk.parent.mkdir(parents=True)
+  ta_static_tk.write_text("<details><summary>पद-पाठः (यान्त्रिकः)</summary>\n\n- अ᳓ग्निम्\n</details>\n", encoding="utf-8")
+
+  ks_host = tmp_path / "vedAH_yajuH" / "content" / "kAThakam" / "saMhitA" / "01" / "02.md"
+  ks_host.parent.mkdir(parents=True)
+  ks_host.write_text(
+    "+++\ntitle = \"02\"\n+++\n"
+    "<details open><summary>विश्वास-प्रस्तुतिः</summary>\n\n"
+    "[[अग्निम्|अ᳓ग्निम्]]\n"
+    "</details>\n"
+    "<div class=\"js_include collapsed\" title=\"सर्वाष् टीकाः\" url=\"/vedAH_yajuH/taittirIyam/sArasvata-vibhAgaH/AraNyakam/Rk/sarvASh_TIkAH/01/01.md\">\n"
+    "<details><summary>पद-पाठः (यान्त्रिकः - काठकम्)</summary>\n\n- अग्निम् → **अ᳓ग्निम्**\n</details>\n"
+    "</div>\n",
+    encoding="utf-8",
+  )
+
+  # Fallback RV-8.45.37 reference in local padapatha resolves vedAH_Rk vishvAsa-prastutiH too
+  rv_ref_host = tmp_path / "vedAH_yajuH" / "content" / "maitrAyaNIyam" / "saMhitA" / "01" / "04.md"
+  rv_ref_host.parent.mkdir(parents=True)
+  rv_ref_host.write_text(
+    "+++\ntitle = \"04\"\n+++\n"
+    "<details open><summary>विश्वास-प्रस्तुतिः - ऋक्</summary>\n\n"
+    "को᳓ [[नु|नु᳓]]\n"
+    "</details>\n"
+    "<details><summary>पद-पाठः (यान्त्रिकः)</summary>\n\n"
+    "(Non-differing pada-s from the almost identical RV-8.45.37)\n\n"
+    "- नु → **नु᳓** (*RV*-1)\n"
+    "</details>\n",
+    encoding="utf-8",
+  )
+
+  d_ta = review.scan_directory(str(ta_host.parent))
+  assert len(d_ta["items"]) == 1
+  it_ta = d_ta["items"][0]
+  assert it_ta.parallel_rk_file == str(rk_vp)
+  assert it_ta.parallel_rk_label == "शाकलम् (ऋक्)"
+  assert it_ta.parallel_rk_text == "को᳓ नु᳓ मर्या अ᳓मिथितः"
+  assert len(it_ta.relevant_files) == 2
+
+  d_ks = review.scan_directory(str(ks_host.parent))
+  assert len(d_ks["items"]) == 1
+  assert d_ks["items"][0].parallel_rk_file is None
+  assert d_ks["items"][0].parallel_rk_text == ""
+
+  d_ms = review.scan_directory(str(rv_ref_host.parent))
+  assert len(d_ms["items"]) == 1
+  assert d_ms["items"][0].parallel_rk_file == str(rk_vp)
+  assert d_ms["items"][0].parallel_rk_text == "को᳓ नु᳓ मर्या अ᳓मिथितः"
+
+  client = TestClient(review_gui.create_app(str(ta_host.parent), cache_dir=str(tmp_path / "cache_par")))
+  api_item = client.get("/api/items").json()["items"][0]
+  assert api_item["parallel_rk_rel"] == "vedAH_Rk/static/shAkalam/saMhitA/vishvAsa-prastutiH/08/045/37_ko_nu.md"
+  assert api_item["parallel_rk_label"] == "शाकलम् (ऋक्)"
+  assert api_item["parallel_rk_text"] == "को᳓ नु᳓ मर्या अ᳓मिथितः"
+
+  # Test /api/substitute_rk replaces inline विश्वास-प्रस्तुतिः block with canonical prefilled js_include & undo restores it cleanly
+  ta_orig_with_h2 = ta_host.read_text(encoding="utf-8").replace("<details open>", "## ०१ मन्त्राः\n\n<details open>", 1)
+  ta_host.write_text(ta_orig_with_h2, encoding="utf-8")
+  client2 = TestClient(review_gui.create_app(str(ta_host.parent), cache_dir=str(tmp_path / "cache_sub")))
+  sub_item = client2.get("/api/items").json()["items"][0]
+  sub_resp = client2.post("/api/substitute_rk", json={"item_id": sub_item["item_id"], "sync_prefills": True})
+  assert sub_resp.status_code == 200, sub_resp.text
+  sub_data = sub_resp.json()
+  assert sub_data["canonical_url"] == "/vedAH_Rk/shAkalam/saMhitA/vishvAsa-prastutiH/08/045/37_ko_nu.md"
+  assert sub_data["substituted_item_ids"] == [sub_item["item_id"]]
+  ta_after = ta_host.read_text(encoding="utf-8")
+  assert 'url="/vedAH_Rk/shAkalam/saMhitA/vishvAsa-prastutiH/08/045/37_ko_nu.md"' in ta_after
+  assert 'title="विश्वास-प्रस्तुतिः"' in ta_after and 'newlevelforh1="3"' in ta_after
+  assert "<h3>विश्वास-प्रस्तुतिः …{Loading}…</h3>" in ta_after
+  assert "को᳓ नु᳓ मर्या अ᳓मिथितः" in ta_after
+  assert "[[" not in ta_after
+  assert client2.get("/api/items").json()["filtered_total"] == 0
+  # Substituted file stays visible in sidebar summary & rescanning finds 0 suggestions
+  assert any(f["file_path"] == str(ta_host) for f in sub_data["summary"]["files"])
+  assert len(review.scan_directory(str(ta_host.parent))["items"]) == 0
+  assert "nu᳓" in rk_tk.read_text(encoding="utf-8") or "नु᳓" in rk_tk.read_text(encoding="utf-8")
+
+  undo_resp = client2.post("/api/undo_substitute", json={"backup_id": sub_data["backup_id"], "sync_prefills": True})
+  assert undo_resp.status_code == 200, undo_resp.text
+  assert ta_host.read_text(encoding="utf-8") == ta_orig_with_h2
+  assert client2.get("/api/items").json()["filtered_total"] == 1
+
+  # Negative check: substituting item without parallel canonical Rk fails with 400
+  ks_client = TestClient(review_gui.create_app(str(ks_host.parent), cache_dir=str(tmp_path / "cache_ks")))
+  ks_id = ks_client.get("/api/items").json()["items"][0]["item_id"]
+  assert ks_client.post("/api/substitute_rk", json={"item_id": ks_id}).status_code == 400
+
+  # Test substituting inside a static /vishvAsa-prastutiH/ file uses includetitle="false" without title
+  st_vp = tmp_path / "vedAH_yajuH" / "static" / "taittirIyam" / "sArasvata-vibhAgaH" / "AraNyakam" / "Rk" / "vishvAsa-prastutiH" / "08" / "03.md"
+  st_vp.parent.mkdir(parents=True)
+  st_vp.write_text("+++\ntitle = \"03\"\n+++\nको᳓ [[नु|नु᳓]] मर्या\n", encoding="utf-8")
+  st_host = tmp_path / "vedAH_yajuH" / "content" / "taittirIyam" / "sArasvata-vibhAgaH" / "AraNyakam" / "sarva-prastutiH" / "02" / "host.md"
+  st_host.parent.mkdir(parents=True)
+  st_host.write_text(
+    "+++\ntitle = \"h\"\n+++\n"
+    "<div class=\"js_include\" title=\"विश्वास-प्रस्तुतिः\" newlevelforh1=\"2\" url=\"/vedAH_yajuH/taittirIyam/sArasvata-vibhAgaH/AraNyakam/Rk/vishvAsa-prastutiH/08/03.md\">\n"
+    "<details open><summary><h2>विश्वास-प्रस्तुतिः …{Loading}…</h2></summary>\nको᳓ [[नु|नु᳓]] मर्या\n</details>\n</div>\n"
+    "<div class=\"js_include collapsed\" title=\"सर्वाष् टीकाः\" url=\"/vedAH_Rk/shAkalam/saMhitA/sarvASh_TIkAH/08/045/37_ko_nu.md\">\n"
+    "<details><summary>पद-पाठः (यान्त्रिकः)</summary>\n\n- नु → **नु᳓** (*RV*-1)\n</details>\n</div>\n",
+    encoding="utf-8",
+  )
+  st_data = review.scan_directory(str(st_vp.parent.parent))
+  st_item = next(it for it in st_data["items"] if it.vp_file == str(st_vp))
+  st_res = review.substitute_canonical_rk_for_item(st_item, hugo_base_dir=str(tmp_path), sync_prefills=True)
+  assert 'includetitle="false"' in st_res["post_txt"] and ' title="' not in st_res["post_txt"]
+  assert "को᳓ नु᳓ मर्या अ᳓मिथितः" in st_vp.read_text(encoding="utf-8")
+
+
+def test_composite_multi_cluster_js_include_preserves_target_blocks_and_prefill_sync(tmp_path: Path):
+  from pada_svara import review
+
+  site = tmp_path / "vedAH_yajuH"
+  content_sub = site / "content" / "taittirIyam" / "sarva-prastutiH" / "05"
+  content_sub.mkdir(parents=True)
+  static_sp = site / "static" / "taittirIyam" / "sarva-prastutiH"
+  static_sp.mkdir(parents=True)
+
+  target_body = (
+    "<details open><summary>विश्वास-प्रस्तुतिः</summary>\n\n"
+    "सह᳓ नाव् अवतु ।\n"
+    "</details>\n\n"
+    "<details><summary>सर्वाष् टीकाः</summary>\n\n"
+    "<details><summary>पद-पाठः (यान्त्रिकः)</summary>\n\n"
+    "- सह᳓ (*TS*-97)\n"
+    "- अवतु (तिङन्तम्)\n"
+    "</details>\n"
+    "</details>\n\n"
+    "<details open><summary>विश्वास-प्रस्तुतिः (1/2 व्यत्यस्त-स्वराः)</summary>\n\n"
+    "[[ओं|ओं᳓]] [[शा᳓न्तिः|शान्तिः]] ।।\n"
+    "</details>\n\n"
+    "<details><summary>सर्वाष् टीकाः</summary>\n\n"
+    "<details><summary>पद-पाठः (यान्त्रिकः - 1/2 व्यत्यस्त-स्वराः)</summary>\n\n"
+    "- ओ᳓म् (*TK*-1)\n"
+    "- शा᳓न्तिः → **शान्तिः** (पा॰ ८.१.३)\n"
+    "</details>\n"
+    "</details>\n"
+  )
+  target_fp = content_sub / "23_sahanAvavatu.md"
+  target_fp.write_text("+++\ntitle = \"23\"\n+++\n" + target_body, encoding="utf-8")
+
+  # Host file sorts BEFORE 23_sahanAvavatu.md ('-' < '_') and contains prefilled target_body PLUS its own inline cluster
+  host_fp = content_sub / "23-32_Ananda.md"
+  host_fp.write_text(
+    "+++\ntitle = \"23-32\"\n+++\n"
+    "<div class=\"js_include\" includetitle=\"true\" newlevelforh1=\"3\" unfilled url=\"../23_sahanAvavatu/\">\n\n"
+    "<details open><summary><h3>23 …{Loading}…</h3></summary>\n"
+    + target_body
+    + "</details>\n</div>\n\n"
+    "<details open><summary>विश्वास-प्रस्तुतिः (1/1 व्यत्यस्त-स्वराः)</summary>\n\n"
+    "न᳓ [[प्र᳓त्याचक्षीत|प्रत्या᳓चक्षीत]] ।\n"
+    "</details>\n\n"
+    "<details><summary>सर्वाष् टीकाः</summary>\n\n"
+    "<details><summary>पद-पाठः (यान्त्रिकः - 1/1 व्यत्यस्त-स्वराः)</summary>\n\n"
+    "- न᳓ (*TS*-1)\n"
+    "- प्र᳓ति → **प्रति** (पा॰ ८.१.७०)\n"
+    "</details>\n"
+    "</details>\n",
+    encoding="utf-8",
+  )
+
+  # Unfilled static sarva-prastutiH file outside content scan_dir included from content
+  ext_fp = static_sp / "shanno.md"
+  ext_fp.write_text(
+    "+++\ntitle = \"shanno\"\n+++\n"
+    "<details open><summary>विश्वास-प्रस्तुतिः</summary>\n\n"
+    "श᳓न् नो [[मि᳓त्रः|मित्रः᳓]] ।\n"
+    "</details>\n\n"
+    "<details><summary>सर्वाष् टीकाः</summary>\n\n"
+    "<details><summary>पद-पाठः (यान्त्रिकः)</summary>\n\n"
+    "- श᳓म् (*TS*-1)\n"
+    "- नौ (*TS*-1)\n"
+    "- मि᳓त्रः → **मित्रः᳓** (*TS*-2)\n"
+    "</details>\n"
+    "</details>\n",
+    encoding="utf-8",
+  )
+  unfilled_host = content_sub / "01_shanno_host.md"
+  unfilled_host.write_text(
+    "+++\ntitle = \"01\"\n+++\n"
+    "<div class=\"js_include\" includetitle=\"false\" newlevelforh1=\"2\" unfilled url=\"/vedAH_yajuH/taittirIyam/sarva-prastutiH/shanno.md\"></div>\n",
+    encoding="utf-8",
+  )
+
+  data = review.scan_directory(str(content_sub))
+  items = data["items"]
+  assert len(items) == 4  # 1 (shanno) + 1 (host inline) + 2 (23_sahanAvavatu)
+
+  saha_items = [it for it in items if it.vp_file == str(target_fp)]
+  assert len(saha_items) == 2
+  for si in saha_items:
+    assert si.display_file == str(target_fp)
+    assert si.pp_file == str(target_fp)
+    assert si.kind == "both"
+    assert si.pp_block_idx == 1
+    assert si.pp_lines == ["- ओ᳓म् (*TK*-1)", "- शा᳓न्तिः → **शान्तिः** (पा॰ ८.१.३)"]
+    assert si.host_files == [str(host_fp)]
+  assert saha_items[0].pp_target_idx == 0 and "ओ᳓म्" in saha_items[0].pp_line_core
+  assert saha_items[1].pp_target_idx == 1 and "शान्तिः" in saha_items[1].pp_line_core
+
+  ext_items = [it for it in items if it.vp_file == str(ext_fp)]
+  assert len(ext_items) == 1
+  assert ext_items[0].kind == "both"
+  assert ext_items[0].pp_file == str(ext_fp)
+  assert str(unfilled_host) in ext_items[0].host_files
+
+  host_items = [it for it in items if it.vp_file == str(host_fp)]
+  assert len(host_items) == 1
+  assert host_items[0].pp_block_idx == 0
+
+  # Editing 23_sahanAvavatu refreshes its prefill inside 23-32_Ananda.md
+  res_sub = review.apply_vp_decision_for_item(
+    saha_items[0],
+    "accept",
+    sibling_items=saha_items,
+    sync_prefills=True,
+    hugo_base_dir=str(tmp_path),
+    scan_dir=str(content_sub),
+  )
+  assert str(host_fp) in res_sub["refreshed_hosts"]
+  assert "ओं᳓ [[शा᳓न्तिः|शान्तिः]]" in host_fp.read_text(encoding="utf-8")
+
+  # Feedback on host inline cluster targets host's own PP block after </div>, NOT prefilled target_body inside js_include
+  review.insert_feedback_for_item(
+    host_items[0],
+    "Check pratya",
+    sync_prefills=False,
+    hugo_base_dir=str(tmp_path),
+  )
+  host_after = host_fp.read_text(encoding="utf-8")
+  pre, post = host_after.split("</div>", 1)
+  assert "Check pratya" not in pre and "- प्र᳓ति → **प्रति** (पा॰ ८.१.७०) +++(Check pratya!!)+++" in post
+
 
 

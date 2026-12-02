@@ -138,6 +138,16 @@ class _SubmitRequest(BaseModel):
   sync_prefills: bool = True
 
 
+class _SubstituteRkRequest(BaseModel):
+  item_id: str
+  sync_prefills: bool = True
+
+
+class _UndoSubstituteRequest(BaseModel):
+  backup_id: str
+  sync_prefills: bool = True
+
+
 class _CommitRequest(BaseModel):
   file_paths: list[str]
   commit_message: str = "Review accepted accent fix suggestions"
@@ -163,6 +173,9 @@ class _SessionStore:
     self.item_by_id: dict[str, review.ReviewItem] = {}
     self.state: dict[str, Any] = {"decisions": {}, "file_overrides": {}}
     self.scan_version: int = 0
+    self.substitute_backups: dict[str, dict[str, Any]] = {}
+    self.substitute_backup_order: list[str] = []
+    self._sub_seq: int = 0
     self.active_sse_clients: int = 0
     self.bound_url: str | None = None
     self.shutdown_event = threading.Event()
@@ -177,6 +190,8 @@ class _SessionStore:
       self.scan_data = data
       self.item_by_id = {it.item_id: it for it in data["items"]}
       self.state = st
+      self.substitute_backups.clear()
+      self.substitute_backup_order.clear()
       self.scan_version += 1
     return data
 
@@ -531,8 +546,10 @@ def create_app(
           it.rel_path,
           it.vp_file or "",
           it.pp_file or "",
+          it.parallel_rk_file or "",
           *it.host_files,
           it.vp_raw_body,
+          it.parallel_rk_text,
           it.pp_line_core,
           it.vp_sug_old,
           it.vp_sug_new,
@@ -766,6 +783,120 @@ def create_app(
       touched, _ = _apply_decisions_batch(targets, sync_prefills=req.sync_prefills)
       return {"touched": touched, "summary": store.summary_payload()}
 
+  @app.post("/api/substitute_rk")
+  def api_substitute_rk(req: _SubstituteRkRequest) -> dict[str, Any]:
+    with store.lock:
+      if store.scan_data is None or req.item_id not in store.item_by_id:
+        raise HTTPException(status_code=404, detail="Review item not found")
+      anchor = store.item_by_id[req.item_id]
+      target_key = _vp_block_key(anchor)
+      try:
+        res = review.substitute_canonical_rk_for_item(
+          anchor,
+          sync_prefills=req.sync_prefills,
+          hugo_base_dir=store.scan_data["hugo_base_dir"],
+          scan_dir=store.scan_data["dir_path"],
+        )
+      except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+      old_items = store.scan_data["items"]
+      removed = [(i, it) for i, it in enumerate(old_items) if _vp_block_key(it) == target_key]
+      store.scan_data["items"] = [it for it in old_items if _vp_block_key(it) != target_key]
+      store.item_by_id = {it.item_id: it for it in store.scan_data["items"]}
+
+      fp = res["file_path"]
+      sub_counts = store.scan_data.setdefault("substituted_counts", {})
+      sub_counts[fp] = sub_counts.get(fp, 0) + len(removed)
+
+      prev_decisions: dict[str, str] = {}
+      for _, it in removed:
+        if it.item_id in store.state["decisions"]:
+          prev_decisions[it.item_id] = store.state["decisions"].pop(it.item_id)
+      prev_overrides = {
+        rf: store.state["file_overrides"].pop(rf)
+        for rf in anchor.relevant_files
+        if rf in store.state["file_overrides"]
+      }
+
+      store._sub_seq += 1
+      backup_id = f"sub_{store._sub_seq}"
+      store.substitute_backups[backup_id] = {
+        "file_path": fp,
+        "orig_txt": res["orig_txt"],
+        "post_txt": res["post_txt"],
+        "anchor_item": anchor,
+        "anchor_id": anchor.item_id,
+        "removed": removed,
+        "prev_decisions": prev_decisions,
+        "prev_overrides": prev_overrides,
+        "sync_prefills": req.sync_prefills,
+      }
+      store.substitute_backup_order.append(backup_id)
+      while len(store.substitute_backup_order) > 25:
+        stale_id = store.substitute_backup_order.pop(0)
+        store.substitute_backups.pop(stale_id, None)
+
+      store.refresh_git_statuses()
+      review.save_review_state(store.scan_data["dir_path"], store.state, cache_dir=store.cache_dir)
+      return {
+        "backup_id": backup_id,
+        "file_path": fp,
+        "canonical_url": res["canonical_url"],
+        "substituted_item_ids": [it.item_id for _, it in removed],
+        "edited_files": res["edited_files"],
+        "refreshed_hosts": res["refreshed_hosts"],
+        "summary": store.summary_payload(),
+      }
+
+  @app.post("/api/undo_substitute")
+  def api_undo_substitute(req: _UndoSubstituteRequest) -> dict[str, Any]:
+    with store.lock:
+      if store.scan_data is None:
+        raise HTTPException(status_code=400, detail="No directory loaded")
+      backup = store.substitute_backups.get(req.backup_id)
+      if backup is None:
+        raise HTTPException(status_code=404, detail="Substitution backup not found")
+      try:
+        review.restore_substituted_canonical_rk(
+          file_path=backup["file_path"],
+          orig_txt=backup["orig_txt"],
+          expected_post_txt=backup["post_txt"],
+          item=backup["anchor_item"],
+          sync_prefills=req.sync_prefills,
+          hugo_base_dir=store.scan_data["hugo_base_dir"],
+          scan_dir=store.scan_data["dir_path"],
+        )
+      except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+      items = store.scan_data["items"]
+      for orig_idx, it in sorted(backup["removed"], key=lambda pair: pair[0]):
+        items.insert(min(orig_idx, len(items)), it)
+      store.item_by_id = {it.item_id: it for it in items}
+
+      fp = backup["file_path"]
+      sub_counts = store.scan_data.setdefault("substituted_counts", {})
+      rem_n = sub_counts.get(fp, 0) - len(backup["removed"])
+      if rem_n > 0:
+        sub_counts[fp] = rem_n
+      else:
+        sub_counts.pop(fp, None)
+
+      store.state["decisions"].update(backup["prev_decisions"])
+      store.state["file_overrides"].update(backup["prev_overrides"])
+      store.substitute_backups.pop(req.backup_id, None)
+      if req.backup_id in store.substitute_backup_order:
+        store.substitute_backup_order.remove(req.backup_id)
+
+      store.refresh_git_statuses()
+      review.save_review_state(store.scan_data["dir_path"], store.state, cache_dir=store.cache_dir)
+      return {
+        "restored_item_ids": [it.item_id for _, it in backup["removed"]],
+        "focus_item_id": backup["anchor_id"],
+        "summary": store.summary_payload(),
+      }
+
   @app.post("/api/file_mark")
   def api_file_mark(req: _FileMarkRequest) -> dict[str, Any]:
     raw_paths = list(req.file_paths) if req.file_paths else ([req.file_path] if req.file_path else [])
@@ -869,6 +1000,8 @@ def create_app(
 def _find_free_port(preferred: int = 8765) -> int:
   for port in [preferred, *range(8766, 8790), 0]:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+      if sys.platform != "win32":
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
       try:
         s.bind(("127.0.0.1", port))
         return s.getsockname()[1]
@@ -1827,6 +1960,34 @@ _RENDERED_HTML = r"""<!DOCTYPE html>
     align-items: center;
     gap: 8px;
   }
+  .parallel-rk-box {
+    background: #f3f7f4;
+    border: 1px solid #cfe0d5;
+    border-radius: 8px;
+    padding: 10px 16px;
+    font-family: var(--dev);
+    font-size: var(--dev-font-size);
+    line-height: 1.65;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .card.focused .parallel-rk-box { border-color: #b7d2c0; }
+  .parallel-rk-label {
+    font-family: system-ui, sans-serif;
+    font-size: 11px;
+    font-weight: 700;
+    color: #2c5e42;
+    margin-bottom: 4px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .parallel-rk-path {
+    font-family: monospace;
+    font-weight: 500;
+  }
   .sug-focus {
     background: #fff0b3;
     border: 1.5px solid #d48806;
@@ -2145,7 +2306,7 @@ _RENDERED_HTML = r"""<!DOCTYPE html>
     <strong style="font-size:15px;">Vedic Accent Fix Reviewer (pada_svara)</strong>
     <button id="closeHelpBtn" class="small" type="button" onclick="closeHelpPane()">✕ Close</button>
   </div>
-  <div id="shortcutFooter" style="color:var(--muted); font-size:12px;"><strong>Shortcuts:</strong> <strong>Hold Alt/Ctrl</strong> Highlight button shortcut letters • <strong>Alt+U</strong> Pending • <strong>Alt+A</strong> Accepted • <strong>Alt+R</strong> Rejected • <strong>Alt+W</strong> With !! • <strong>Alt+L</strong>/<strong>0</strong> All • <strong>Alt+1</strong> Accept • <strong>Alt+2</strong> Reject • <strong>Alt+Shift+1</strong> Accept all in block • <strong>Alt+3</strong> Feedback • <strong>Enter</strong> Submit • <strong>Ctrl+Enter</strong> Accept+Submit • <strong>Ctrl+R</strong> Rescan • <strong>Ctrl+Z</strong> Undo • <strong>Ctrl+A</strong> Select all commit files • <strong>j</strong>/<strong>k</strong>/<strong>↑</strong>/<strong>↓</strong> navigate • <strong>←</strong>/<strong>→</strong> Collapse/Expand • <strong>Shift+PgUp</strong>/<strong>PgDn</strong> Prev/Next file group • <strong>Ctrl+PgUp</strong>/<strong>PgDn</strong> Prev/Next file • <strong>?</strong> About/Shortcuts • <strong>Esc</strong> Close help</div>
+  <div id="shortcutFooter" style="color:var(--muted); font-size:12px;"><strong>Shortcuts:</strong> <strong>Hold Alt/Ctrl</strong> Highlight button shortcut letters • <strong>Alt+U</strong> Pending • <strong>Alt+A</strong> Accepted • <strong>Alt+R</strong> Rejected • <strong>Alt+W</strong> With !! • <strong>Alt+L</strong>/<strong>0</strong> All • <strong>Alt+1</strong> Accept • <strong>Alt+2</strong> Reject • <strong>Alt+Shift+1</strong> Accept all in block • <strong>Alt+X</strong> Substitute canonical Ṛk • <strong>Alt+3</strong> Feedback • <strong>Enter</strong> Submit • <strong>Ctrl+Enter</strong> Accept+Submit • <strong>Ctrl+R</strong> Rescan • <strong>Ctrl+Z</strong> Undo • <strong>Ctrl+A</strong> Select all commit files • <strong>j</strong>/<strong>k</strong>/<strong>↑</strong>/<strong>↓</strong> navigate • <strong>←</strong>/<strong>→</strong> Collapse/Expand • <strong>Shift+PgUp</strong>/<strong>PgDn</strong> Prev/Next file group • <strong>Ctrl+PgUp</strong>/<strong>PgDn</strong> Prev/Next file • <strong>?</strong> About/Shortcuts • <strong>Esc</strong> Close help</div>
   <div id="aboutFooter" style="color:var(--muted); font-size:12px; border-top:1px solid var(--border); padding-top:8px;">
     <div><strong>pada_svara</strong> (<a href="https://github.com/sanskrit-coders/diff_san/tree/master/vishvAsa/pada_svara" target="_blank" rel="noopener noreferrer">github.com/sanskrit-coders/diff_san</a>) — FastAPI review GUI and scanner for Vedic <code>पद-पाठः</code> and <code>विश्वास-प्रस्तुतिः</code> accent fix suggestions with scoped <code>git commit --only</code> support.</div>
   </div>
@@ -2982,6 +3143,11 @@ function openRelevantFileInVscode(idx, rfi) {
   openRelevantFileInEditor(idx, rfi, "vscode");
 }
 
+function openParallelRkInEditor(idx, editor) {
+  const it = currentItems?.[idx];
+  if (it?.parallel_rk_file) openInEditor(editor, it.parallel_rk_file, it.parallel_rk_text || null, it.item_id);
+}
+
 function acceptAllInFileIdx(fi) {
   const f = latestSummary?.files?.[fi];
   if (f) acceptAllInFile(f.file_path);
@@ -3267,6 +3433,14 @@ function renderOneCardHtml(it, idx, pageOffset) {
       <div class="vp-box">${renderFullVP(it.vp_raw_body, it.vp_highlight_ranges, savedDec)}</div>
     </div>
 
+    ${it.parallel_rk_text ? `<div>
+      <div class="parallel-rk-label">
+        <span>समानान्तर-ऋक् · ${esc(it.parallel_rk_label || "शाकलम्")} · विश्वास-प्रस्तुतिः</span>
+        ${it.parallel_rk_file ? `<span class="row" style="gap:6px;"><span class="parallel-rk-path"><a href="#" class="file-link" title="Open ${esc(it.parallel_rk_file)} in IntelliJ IDEA" onclick="event.stopPropagation(); event.preventDefault(); openParallelRkInEditor(${idx}, 'idea');">${esc(it.parallel_rk_rel || it.parallel_rk_file)}</a> <a href="#" class="vscode-link" title="Open ${esc(it.parallel_rk_file)} in VS Code" onclick="event.stopPropagation(); event.preventDefault(); openParallelRkInEditor(${idx}, 'vscode');">[V]</a></span><button id="substituteParRkBtn_${idx}" class="small green" type="button" title="Replace this विश्वास-प्रस्तुतिः with the matching canonical include &amp; refresh prefill (Alt+X)" onclick="event.stopPropagation(); substituteCanonicalRk(${idx});">⇄ Substitute this <span class="kbd-hint" style="background:rgba(255,255,255,0.2); color:#fff; border-color:rgba(255,255,255,0.35);">Alt+X</span></button></span>` : ""}
+      </div>
+      <div class="parallel-rk-box">${formatTextSegment(it.parallel_rk_text)}</div>
+    </div>` : ""}
+
     <div class="pp-box">
       <div class="pp-header">
         <span>${esc(it.pp_summary || "पद-पाठः (यान्त्रिकः)")}</span>
@@ -3549,6 +3723,54 @@ async function acceptAllInVpBlock(idx) {
   });
 }
 
+async function substituteCanonicalRk(idx) {
+  if (idx < 0 || idx >= currentItems.length) return;
+  const targetItem = currentItems[idx];
+  if (!targetItem?.parallel_rk_file) {
+    flashStatus("No parallel canonical Ṛk include for this item.");
+    return;
+  }
+  const blockKey = _vpBlockKey(targetItem);
+  await _withRecordingStatus(async () => {
+    const syncPrefills = document.getElementById("syncPrefillsChk").checked;
+    const resp = await fetch("/api/substitute_rk", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        item_id: targetItem.item_id,
+        sync_prefills: syncPrefills,
+      }),
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) return alert(data.detail || "Substitute failed");
+    const subIds = data.substituted_item_ids || [];
+    for (const sid of subIds) {
+      delete draftDecisions[sid];
+      delete collapsedCards[sid];
+    }
+    if (data.backup_id) {
+      undoStack.push({
+        type: "substitute_rk",
+        backupId: data.backup_id,
+        syncPrefills,
+        label: `Substitute canonical Ṛk (${subIds.length})`,
+      });
+      updateUndoButton();
+    }
+    await loadItems(currentPage);
+    if (currentItems.length) {
+      const targetFocus = Math.min(idx, currentItems.length - 1);
+      const sameIdx = currentItems.findIndex((other, j) => j >= targetFocus && _vpBlockKey(other) !== blockKey);
+      const nextFocus = sameIdx >= 0 ? sameIdx : targetFocus;
+      setFocused(nextFocus);
+      if (typeof document !== "undefined" && typeof document.getElementById === "function") {
+        document.getElementById(`card_${nextFocus}`)?.scrollIntoView?.({ block: "nearest" });
+      }
+    }
+    flashStatus(`Replaced with canonical include: ${data.canonical_url || targetItem.parallel_rk_rel}`);
+  });
+}
+
 async function acceptAllInFile(fp) {
   await _withRecordingStatus(async () => {
     const syncPrefills = document.getElementById("syncPrefillsChk").checked;
@@ -3627,6 +3849,33 @@ async function undoLastAction() {
         return false;
       }
       await loadItems(currentPage);
+      return true;
+    });
+    if (ok) flashStatus(`Undone: ${snap.label}`);
+  } else if (snap.type === "substitute_rk") {
+    const ok = await _withRecordingStatus(async () => {
+      const resp = await fetch("/api/undo_substitute", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          backup_id: snap.backupId,
+          sync_prefills: snap.syncPrefills ?? syncPrefills,
+        }),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        undoStack.push(snap);
+        updateUndoButton();
+        alert(data.detail || "Undo substitution failed");
+        return false;
+      }
+      await loadItems(currentPage);
+      const focusId = data.focus_item_id;
+      const restoredIdx = focusId ? currentItems.findIndex(x => x.item_id === focusId) : -1;
+      if (restoredIdx >= 0) {
+        setFocused(restoredIdx);
+        document.getElementById(`card_${restoredIdx}`)?.scrollIntoView?.({ block: "nearest" });
+      }
       return true;
     });
     if (ok) flashStatus(`Undone: ${snap.label}`);
@@ -4051,6 +4300,11 @@ document.addEventListener("keydown", (ev) => {
     if (ev.key === "3" || ev.code === "Digit3") {
       ev.preventDefault();
       if (focusedIdx >= 0) focusFeedback(focusedIdx);
+      return;
+    }
+    if (ev.key === "x" || ev.key === "X" || ev.code === "KeyX") {
+      ev.preventDefault();
+      if (focusedIdx >= 0) substituteCanonicalRk(focusedIdx);
       return;
     }
   }
