@@ -498,9 +498,11 @@ def create_app(
       if comm == ["__none__"]:
         selected: list[str] = []
       elif comm:
-        selected = [c for c in comm if c in valid_keys]
+        selected = list(dict.fromkeys(c for c in comm if c in valid_keys))
+        if not selected and catalog:
+          selected = list(data["default_commentaries"])
       elif store.selected_commentaries_override is not None:
-        selected = [c for c in store.selected_commentaries_override if c in valid_keys]
+        selected = list(dict.fromkeys(c for c in store.selected_commentaries_override if c in valid_keys))
         if not selected and catalog:
           selected = list(data["default_commentaries"])
       else:

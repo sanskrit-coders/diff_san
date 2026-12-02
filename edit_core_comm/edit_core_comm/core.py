@@ -329,7 +329,7 @@ def _extract_static_layer_blocks(
       if details_pattern and not _match_details_pattern(details_pattern, blk.title):
         continue
       fkey = normalize_commentary_key(eff_group, blk.title)
-      role = classify_block_role(eff_group, blk.title, filter_key=fkey)
+      role = classify_block_role(group_title, blk.title, filter_key=fkey)
       b_txt = blk.body_raw.strip("\n")
       out.append(
         EditableBlock(
@@ -353,7 +353,7 @@ def _extract_static_layer_blocks(
     return []
   fallback_title = eff_group or _extract_file_title(fm, tgt_fp)
   fkey = normalize_commentary_key("", fallback_title)
-  role = classify_block_role(eff_group, fallback_title, filter_key=fkey)
+  role = classify_block_role(group_title, fallback_title, filter_key=fkey)
   return [
     EditableBlock(
       block_id=_sha1_text(f"layer|{tgt_fp}|static_bare|0"),
@@ -472,13 +472,14 @@ def _extract_units_from_file(
 
   units: list[EditUnit] = []
   cur_unit: EditUnit | None = None
+  cur_unit_has_post_tika: bool = False
   pending_pre: list[EditableBlock] = []
-  orphan_blocks: list[EditableBlock] = []
+  pending_pre_heading: str = ""
 
   def _make_inline_block(blk: details_common.DetailBlock, group_title: str) -> EditableBlock:
     eff_group = _effective_wrapper_group(group_title)
     fkey = normalize_commentary_key(eff_group, blk.title)
-    role = classify_block_role(eff_group, blk.title, filter_key=fkey)
+    role = classify_block_role(group_title, blk.title, filter_key=fkey)
     l_idx = leaf_map.get((blk.body_start, blk.close_start), -1)
     if l_idx < 0:
       # Fallback when an outer detail itself wraps non-leaf children
@@ -503,42 +504,111 @@ def _extract_units_from_file(
       host_files=list(host_map.get(norm_fp, ())),
     )
 
-  def _attach_layer_block(eb: EditableBlock, start_pos: int) -> None:
-    nonlocal cur_unit
-    # Pre-VP avatārikā right after a new heading or before any unit awaits next VP
-    if eb.role == "avatarika":
-      if cur_unit is None:
-        pending_pre.append(eb)
+  def _is_timeline_vp_or_avatarika(t_idx: int) -> bool:
+    if t_idx < 0 or t_idx >= len(timeline):
+      return False
+    _, t_kind, t_obj = timeline[t_idx]
+    if t_kind == "detail":
+      t_title = (t_obj.title or "").strip()
+      if t_title.startswith("विश्वास-प्रस्तुतिः") or t_title == "सर्वा अवतारिकाः":
+        return True
+      return classify_block_role("", t_title) == "avatarika"
+    inc_b, _, t_attr, _ = t_obj
+    u_u = inc_b.url.strip()
+    return (
+      "/vishvAsa-prastutiH/" in u_u
+      or t_attr.startswith("विश्वास-प्रस्तुतिः")
+      or t_attr == "सर्वा अवतारिकाः"
+    )
+
+  def _close_on_heading_change(start_pos: int) -> str:
+    nonlocal cur_unit, cur_unit_has_post_tika, pending_pre, pending_pre_heading
+    h_now = _heading_at(start_pos)
+    if cur_unit is not None and h_now and h_now != cur_unit.section_heading:
+      cur_unit = None
+      cur_unit_has_post_tika = False
+    if pending_pre and h_now and pending_pre_heading and h_now != pending_pre_heading:
+      u_idx = len(units)
+      units.append(
+        EditUnit(
+          unit_id=_sha1_text(f"unit|{norm_fp}|{u_idx}|standalone|{pending_pre[0].block_id}"),
+          display_file=norm_fp,
+          file_title=file_title,
+          section_heading=pending_pre_heading,
+          unit_idx=u_idx,
+          vp_block=None,
+          other_blocks=list(pending_pre),
+        )
+      )
+      pending_pre = []
+      pending_pre_heading = ""
+    return h_now
+
+  def _attach_layer_group(
+    blocks: Sequence[EditableBlock],
+    start_pos: int,
+    *,
+    is_avatarika_group: bool,
+    t_idx: int,
+  ) -> None:
+    nonlocal cur_unit, cur_unit_has_post_tika, pending_pre, pending_pre_heading
+    if not blocks:
+      return
+    h_now = _close_on_heading_change(start_pos)
+    if is_avatarika_group:
+      next_starts_unit = _is_timeline_vp_or_avatarika(t_idx + 1)
+      if cur_unit is None or cur_unit_has_post_tika or next_starts_unit:
+        cur_unit = None
+        cur_unit_has_post_tika = False
+        pending_pre.extend(blocks)
+        if h_now:
+          pending_pre_heading = h_now
         return
-      h_now = _heading_at(start_pos)
-      if h_now and h_now != cur_unit.section_heading:
-        pending_pre.append(eb)
-        return
+      cur_unit.other_blocks.extend(blocks)
+      return
+
     if cur_unit is not None:
-      cur_unit.other_blocks.append(eb)
-    else:
-      orphan_blocks.append(eb)
+      cur_unit.other_blocks.extend(blocks)
+      cur_unit_has_post_tika = True
+      return
+
+    # Standalone VP-less layer cluster (e.g. pratīka सर्वाष् टीकाः after a new heading/avatārikā, or commentary-only file)
+    u_idx = len(units)
+    attached = [*pending_pre, *blocks]
+    pending_pre = []
+    pending_pre_heading = ""
+    cur_unit = EditUnit(
+      unit_id=_sha1_text(f"unit|{norm_fp}|{u_idx}|standalone|{attached[0].block_id}"),
+      display_file=norm_fp,
+      file_title=file_title,
+      section_heading=h_now,
+      unit_idx=u_idx,
+      vp_block=None,
+      other_blocks=attached,
+    )
+    cur_unit_has_post_tika = True
+    units.append(cur_unit)
 
   def _push_vp_block(vp_eb: EditableBlock, start_pos: int) -> None:
-    nonlocal cur_unit, pending_pre, orphan_blocks
+    nonlocal cur_unit, cur_unit_has_post_tika, pending_pre, pending_pre_heading
+    h_now = _close_on_heading_change(start_pos)
     u_idx = len(units)
     pre_attached = list(pending_pre)
     pending_pre = []
-    if not units and orphan_blocks:
-      pre_attached = orphan_blocks + pre_attached
-      orphan_blocks = []
+    pending_pre_heading = ""
     cur_unit = EditUnit(
       unit_id=_sha1_text(f"unit|{norm_fp}|{u_idx}|{vp_eb.block_id}"),
       display_file=norm_fp,
       file_title=file_title,
-      section_heading=_heading_at(start_pos),
+      section_heading=h_now,
       unit_idx=u_idx,
       vp_block=vp_eb,
       other_blocks=pre_attached,
     )
+    cur_unit_has_post_tika = False
     units.append(cur_unit)
 
-  for pos, kind, obj in timeline:
+  for t_idx, (pos, kind, obj) in enumerate(timeline):
     if kind == "detail":
       blk: details_common.DetailBlock = obj
       if blk.title.startswith("विश्वास-प्रस्तुतिः"):
@@ -554,7 +624,7 @@ def _extract_units_from_file(
             if eb.role == "vp":
               _push_vp_block(eb, pos)
             else:
-              _attach_layer_block(eb, pos)
+              _attach_layer_group([eb], pos, is_avatarika_group=(eb.role == "avatarika"), t_idx=t_idx)
         else:
           _push_vp_block(_make_inline_block(blk, ""), pos)
       elif blk.has_children or blk.title in _GENERIC_WRAPPERS:
@@ -562,17 +632,22 @@ def _extract_units_from_file(
           blk.body_raw, skip_js_includes=True, recursive=False, require_summary=True
         )
         if children:
+          group_ebs = []
           for ch in children:
             adj = dataclasses.replace(
               ch,
               body_start=blk.body_start + ch.body_start,
               close_start=blk.body_start + ch.close_start,
             )
-            _attach_layer_block(_make_inline_block(adj, blk.title), pos)
+            group_ebs.append(_make_inline_block(adj, blk.title))
+          is_av = (blk.title == "सर्वा अवतारिकाः") or all(eb.role == "avatarika" for eb in group_ebs)
+          _attach_layer_group(group_ebs, pos, is_avatarika_group=is_av, t_idx=t_idx)
         else:
-          _attach_layer_block(_make_inline_block(blk, ""), pos)
+          eb = _make_inline_block(blk, "")
+          _attach_layer_group([eb], pos, is_avatarika_group=(eb.role == "avatarika"), t_idx=t_idx)
       else:
-        _attach_layer_block(_make_inline_block(blk, ""), pos)
+        eb = _make_inline_block(blk, "")
+        _attach_layer_group([eb], pos, is_avatarika_group=(eb.role == "avatarika"), t_idx=t_idx)
     else:
       inc_blk, tgt_fp, title_attr, det_pat = obj
       hosts = list(dict.fromkeys([norm_fp, *host_map.get(tgt_fp, ())]))
@@ -598,25 +673,26 @@ def _extract_units_from_file(
           include_url=u_url,
           cache=static_leaf_cache,
         )
-        for eb in layer_list:
-          _attach_layer_block(eb, pos)
+        is_av = (title_attr == "सर्वा अवतारिकाः") or (bool(layer_list) and all(eb.role == "avatarika" for eb in layer_list))
+        _attach_layer_group(layer_list, pos, is_avatarika_group=is_av, t_idx=t_idx)
 
-  # Standalone commentary/note file without any विश्वास-प्रस्तुतिः (e.g. direct static commentary or _index.md)
-  leftover = orphan_blocks + pending_pre
-  if leftover and not units:
-    units.append(
-      EditUnit(
-        unit_id=_sha1_text(f"unit|{norm_fp}|0|orphan"),
-        display_file=norm_fp,
-        file_title=file_title,
-        section_heading=_heading_at(0),
-        unit_idx=0,
-        vp_block=None,
-        other_blocks=leftover,
+  # Trailing pre-blocks or standalone commentary/note file without any विश्वास-प्रस्तुतिः
+  if pending_pre:
+    if not units or (pending_pre_heading and pending_pre_heading != units[-1].section_heading):
+      u_idx = len(units)
+      units.append(
+        EditUnit(
+          unit_id=_sha1_text(f"unit|{norm_fp}|{u_idx}|orphan"),
+          display_file=norm_fp,
+          file_title=file_title,
+          section_heading=pending_pre_heading or _heading_at(0),
+          unit_idx=u_idx,
+          vp_block=None,
+          other_blocks=list(pending_pre),
+        )
       )
-    )
-  elif units and (pending_pre or orphan_blocks):
-    units[-1].other_blocks.extend(orphan_blocks + pending_pre)
+    else:
+      units[-1].other_blocks.extend(pending_pre)
 
   return units
 

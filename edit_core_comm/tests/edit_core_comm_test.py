@@ -456,6 +456,7 @@ def test_cli_main_suggest_and_html_js_syntax(monkeypatch: pytest.MonkeyPatch, tm
       "    unit_id: 'u1', display_file: '/tmp/sub/01.md', display_rel: 'r/sub/01.md', file_title: '01', section_heading: '## 1.1', unit_idx: 0,\n"
       "    vp_block: { block_id: 'vp1', filter_key: 'विश्वास-प्रस्तुतिः', block_title: 'विश्वास-प्रस्तुतिः', source_file: '/tmp/vp.md', source_rel: 'r/vp.md', source_git_xy: ' M', body: 'धर्मक्षेत्रे', orig_sha1: 'a', host_files: ['/tmp/sub/01.md'] },\n"
       "    selected_blocks: [{ block_id: 'c1', filter_key: 'शङ्करः › आनन्दगिरिः', block_title: 'आनन्दगिरिः', source_file: '/tmp/s.md', source_rel: 'r/s.md', source_git_xy: ' M', body: 'तस्माद्भवति', orig_sha1: 'b', host_files: ['/tmp/sub/01.md'] }],\n"
+      "    available_keys: ['शङ्करः › आनन्दगिरिः', 'Gemini 3.8 Flash'],\n"
       "  }],\n"
       "};\n"
       "globalThis.fetch = async (url, opts) => {\n"
@@ -519,6 +520,29 @@ def test_cli_main_suggest_and_html_js_syntax(monkeypatch: pytest.MonkeyPatch, tm
       + "  if (layoutMode !== 'side' || localStorage.getItem('ecc_layout_mode') !== 'side') throw new Error('onLayoutChange failed');\n"
       + "  if (!elems.unitsContainer.innerHTML.includes('/api/open_local_diff?path=')) throw new Error('Missing unit local-diff-san link');\n"
       + "  if (!elems.affectedList.innerHTML.includes('local-diff-san ↗')) throw new Error('Missing affected local-diff-san link');\n"
+      + "  if (!elems.unitsContainer.innerHTML.includes('1 of 2 selected in this unit') || !elems.unitsContainer.innerHTML.includes('+ Gemini 3.8 Flash')) {\n"
+      + "    throw new Error('Missing per-unit commentary availability bar: ' + elems.unitsContainer.innerHTML);\n"
+      + "  }\n"
+      + "  // Verify out-of-order fetchWorkspace responses never clobber a newer multi-select response\n"
+      + "  let resolveSlow = null;\n"
+      + "  const origFetch = globalThis.fetch;\n"
+      + "  let raceN = 0;\n"
+      + "  globalThis.fetch = async (url, opts) => {\n"
+      + "    raceN += 1;\n"
+      + "    if (raceN === 1) {\n"
+      + "      return new Promise(res => { resolveSlow = () => res({ ok: true, json: async () => ({ ...sampleWs, selected_commentaries: ['शङ्करः › आनन्दगिरिः'] }) }); });\n"
+      + "    }\n"
+      + "    return { ok: true, json: async () => ({ ...sampleWs, selected_commentaries: ['शङ्करः › आनन्दगिरिः', 'English › गम्भीरानन्दः'] }) };\n"
+      + "  };\n"
+      + "  const pSlow = fetchWorkspace(1);\n"
+      + "  const pFast = fetchWorkspace(1);\n"
+      + "  await pFast;\n"
+      + "  if (resolveSlow) resolveSlow();\n"
+      + "  await pSlow;\n"
+      + "  globalThis.fetch = origFetch;\n"
+      + "  if (workspaceData.selected_commentaries.length !== 2) {\n"
+      + "    throw new Error('Stale fetchWorkspace response clobbered newer workspaceData: ' + JSON.stringify(workspaceData.selected_commentaries));\n"
+      + "  }\n"
       + "  dirtyDrafts['vp1'] = 'edited vp';\n"
       + "  await saveOneBlock('vp1');\n"
       + "  if (!fetchCalls.some(c => c.url === '/api/save_block')) throw new Error('saveOneBlock did not POST /api/save_block');\n"
@@ -559,3 +583,115 @@ def test_hyphenate_block_endpoint(monkeypatch: pytest.MonkeyPatch, tmp_path: Pat
   assert resp.status_code == 200
   assert resp.json()["body"] == "तस्माद् भवति" and resp.json()["changed"] is True
   assert client.post("/api/hyphenate_block", json={"block_id": "missing", "body": "x"}).status_code == 404
+
+
+def test_heading_boundary_pratika_and_avatarika_attachment(tmp_path: Path):
+  repo = tmp_path / "vedAH_yajuH"
+  host_dir = repo / "content" / "taittirIyam" / "sarva-prastutiH" / "4" / "4"
+  host_dir.mkdir(parents=True)
+  static_dir = repo / "static" / "taittirIyam" / "sarvASh_TIkAH" / "4" / "4"
+  static_dir.mkdir(parents=True)
+
+  tika_aditi = static_dir / "15_aditi.md"
+  tika_aditi.write_text(
+    '+++\ntitle = "15"\n+++\n'
+    '<details><summary>Keith</summary>\n\nProp of the sky.\n</details>\n\n'
+    '<details><summary>सायण-टीका</summary>\n\nअदितिर् अखण्डनीया।\n</details>\n',
+    encoding="utf-8",
+  )
+  tika_vaish = static_dir / "16_vaishvanara.md"
+  tika_vaish.write_text(
+    '+++\ntitle = "16"\n+++\n'
+    '<details><summary>Keith</summary>\n\nLet Vaisvanara with succour for us.\n</details>\n',
+    encoding="utf-8",
+  )
+  tika_apo = static_dir / "17_apo.md"
+  tika_apo.write_text(
+    '+++\ntitle = "17"\n+++\n'
+    '<details><summary>Keith</summary>\n\nO ye divine waters.\n</details>\n',
+    encoding="utf-8",
+  )
+
+  md_file = host_dir / "12.md"
+  md_file.write_text(
+    '+++\ntitle = "१२"\n+++\n\n'
+    '<details><summary>सर्वा अवतारिकाः</summary>\n'
+    '<details><summary>विस्तारः (द्रष्टुं नोद्यम्)</summary>\n\nविश्वेदेवा ऋषयः\n</details>\n'
+    '</details>\n\n'
+    '## अदितिः\n'
+    '<details><summary>सर्वा अवतारिकाः</summary>\n'
+    '<details><summary>सायणोक्त-विनियोगः</summary>\n\nध्रुवा दिशाम्।\n</details>\n'
+    '</details>\n\n'
+    '<details open><summary>विश्वास-प्रस्तुतिः - ऋक्</summary>\n\nध्रुवा दिशाव्ँ विष्णु-पत्नी।\n</details>\n\n'
+    '<details><summary>सर्वाष् टीकाः</summary>\n'
+    '<details><summary>Keith</summary>\n\nThe firm among the quarters.\n</details>\n'
+    '</details>\n\n'
+    '<details><summary>सर्वा अवतारिकाः</summary>\n'
+    '<details><summary>सायणोक्त-विनियोगः</summary>\n\nतत्रैव याज्यामाह— विष्टम्भो दिव इति।\n</details>\n'
+    '</details>\n\n'
+    '<details open><summary>विश्वास-प्रस्तुतिः - ऋक्</summary>\n\nविष्टम्भो दिवो धरुणः पृथिव्याः।\n</details>\n\n'
+    '<div class="js_include" title="सर्वाष् टीकाः" unfilled url="/vedAH_yajuH/taittirIyam/sarvASh_TIkAH/4/4/15_aditi.md">\n'
+    '<details open><summary><h4>सर्वाष् टीकाः …{Loading}…</h4></summary></details>\n'
+    '</div>\n\n'
+    '## वैश्वानरः\n'
+    '<details><summary>सर्वा अवतारिकाः</summary>\n'
+    '<details><summary>सायणोक्त-विनियोगः</summary>\n\nअथाग्नये वैश्वानराय प्रतीके दर्शयति।\n</details>\n'
+    '</details>\n\n'
+    '<details><summary>सर्वाष् टीकाः</summary>\n'
+    '<details><summary>मूलम्</summary>\n\nवैश्वानरो न ऊत्या पृष्टो दिवि।\n</details>\n'
+    '<details><summary>Keith</summary>\n\nVaisvanara to our help. Present in the sky.\n</details>\n'
+    '</details>\n\n'
+    '<details open><summary>विश्वास-प्रस्तुतिः</summary>\n\nवैश्वानरो न ऊत्या प्र यातु।\n</details>\n\n'
+    '<div class="js_include" title="सर्वाष् टीकाः" unfilled url="/vedAH_yajuH/taittirIyam/sarvASh_TIkAH/4/4/16_vaishvanara.md">\n'
+    '<details open><summary><h4>सर्वाष् टीकाः …{Loading}…</h4></summary></details>\n'
+    '</div>\n\n'
+    '## आपः\n'
+    '<details><summary>सर्वा अवतारिकाः</summary>\n'
+    '<details><summary>मूलम् (संयुक्तम्)</summary>\n\nआपो देवीर् संयुक्तम्।\n</details>\n'
+    '</details>\n\n'
+    '<details open><summary>विश्वास-प्रस्तुतिः</summary>\n\nआपो देवीर् बृहतीः।\n</details>\n\n'
+    '<details><summary>सर्वा अवतारिकाः</summary>\n'
+    '<details><summary>भास्करोक्त-विनियोगः</summary>\n\nस्रुचा पञ्चमीं जुहोति।\n</details>\n'
+    '</details>\n\n'
+    '<div class="js_include" title="सर्वाष् टीकाः" unfilled url="/vedAH_yajuH/taittirIyam/sarvASh_TIkAH/4/4/17_apo.md">\n'
+    '<details open><summary><h4>सर्वाष् टीकाः …{Loading}…</h4></summary></details>\n'
+    '</div>\n',
+    encoding="utf-8",
+  )
+
+  data = core.scan_target(str(md_file))
+  units = data["units"]
+  # 5 units: Aditi #1, Aditi #2 (विष्टम्भो), Vaisvanara pratika (standalone), Vaisvanara full, Apah
+  assert len(units) == 5
+
+  # Wrapper सर्वा अवतारिकाः classifies children as avatarika
+  cat_roles = {c["key"]: c["role"] for c in data["catalog"]}
+  assert cat_roles["विस्तारः (द्रष्टुं नोद्यम्)"] == "avatarika"
+
+  # Unit #2 (विष्टम्भो दिवो) gets its own same-heading avatārikā and ONLY its own Keith (no Vaisvanara leak!)
+  u_aditi2 = units[1]
+  assert u_aditi2.section_heading == "## अदितिः"
+  assert u_aditi2.vp_block and "विष्टम्भो दिवो" in u_aditi2.vp_block.body
+  aditi2_keiths = [b.body for b in u_aditi2.other_blocks if b.filter_key == "Keith"]
+  assert aditi2_keiths == ["Prop of the sky."]
+  aditi2_avs = [b.body for b in u_aditi2.other_blocks if b.filter_key == "सायणोक्त-विनियोगः"]
+  assert aditi2_avs == ["तत्रैव याज्यामाह— विष्टम्भो दिव इति।"]
+
+  # Unit #3 (Vaisvanara pratīka) is isolated as its own standalone unit under ## वैश्वानरः
+  u_pratika = units[2]
+  assert u_pratika.section_heading == "## वैश्वानरः"
+  assert u_pratika.vp_block is None
+  assert [b.body for b in u_pratika.other_blocks if b.filter_key == "Keith"] == ["Vaisvanara to our help. Present in the sky."]
+
+  # Unit #4 (Vaisvanara full mantra) has only its own Keith
+  u_vaish = units[3]
+  assert u_vaish.section_heading == "## वैश्वानरः"
+  assert u_vaish.vp_block and "वैश्वानरो न ऊत्या" in u_vaish.vp_block.body
+  assert [b.body for b in u_vaish.other_blocks if b.filter_key == "Keith"] == ["Let Vaisvanara with succour for us."]
+
+  # Unit #5 (Apah) keeps pre-VP avatārikā, mid-VP-tika avatārikā, and its post-VP सर्वाष् टीकाः together
+  u_apo = units[4]
+  assert u_apo.section_heading == "## आपः"
+  assert [b.body for b in u_apo.other_blocks if b.filter_key == "Keith"] == ["O ye divine waters."]
+  assert any(b.filter_key == "भास्करोक्त-विनियोगः" for b in u_apo.other_blocks)
+  assert any(b.filter_key == "मूलम् (संयुक्तम्)" for b in u_apo.other_blocks)

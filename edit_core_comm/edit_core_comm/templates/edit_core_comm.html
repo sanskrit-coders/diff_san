@@ -372,6 +372,38 @@
     border: 1px solid var(--border);
     color: var(--muted);
   }
+  .unit-comm-meta {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px 6px;
+    padding: 5px 7px;
+    border-radius: 6px;
+    background: var(--surface-2);
+    border: 1px dashed var(--border);
+    font-size: 11.5px;
+    color: var(--muted);
+  }
+  .unit-comm-summary {
+    font-weight: 600;
+    color: var(--text);
+  }
+  .avail-chip {
+    font-family: var(--dev);
+    font-size: 12px;
+    padding: 1px 6px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text);
+    cursor: pointer;
+    line-height: 1.35;
+  }
+  .avail-chip:hover {
+    background: var(--accent-soft);
+    border-color: var(--accent);
+    color: var(--accent);
+  }
   button.green .kbd-hint {
     background: rgba(255, 255, 255, 0.22);
     color: #fff;
@@ -509,6 +541,10 @@ let unitSaveNotices = {}; // block_id -> { affected_files, local_diff_url }
 let loadedScanVersion = 0;
 let searchTimer = null;
 let suggestTimer = null;
+let _workspaceFetchSeq = 0;
+let _workspaceAbortCtrl = null;
+let _commFetchTimer = null;
+let _commFetchPending = false;
 let suggestCursor = -1;
 let eventSource = null;
 const _eccFileTreeCollapsed = {};
@@ -658,18 +694,48 @@ function buildWorkspaceQuery(page = 1) {
 }
 
 async function fetchWorkspace(page = 1) {
+  if (_commFetchTimer) {
+    clearTimeout(_commFetchTimer);
+    _commFetchTimer = null;
+  }
+  _commFetchPending = false;
+  const reqSeq = ++_workspaceFetchSeq;
+  if (_workspaceAbortCtrl) {
+    try { _workspaceAbortCtrl.abort(); } catch (_) {}
+    _workspaceAbortCtrl = null;
+  }
+  const fetchOpts = {};
+  if (typeof AbortController === "function") {
+    _workspaceAbortCtrl = new AbortController();
+    fetchOpts.signal = _workspaceAbortCtrl.signal;
+  }
   setStatus("Loading...", "pill-blue");
-  const resp = await fetch("/api/workspace?" + buildWorkspaceQuery(page));
+  let resp;
+  try {
+    resp = await fetch("/api/workspace?" + buildWorkspaceQuery(page), fetchOpts);
+  } catch (err) {
+    if (err && err.name === "AbortError") return;
+    if (reqSeq === _workspaceFetchSeq) setStatus("Error loading workspace", "pill-red");
+    return;
+  }
+  if (reqSeq !== _workspaceFetchSeq) return;
   if (!resp.ok) {
     setStatus("Error loading workspace", "pill-red");
     return;
   }
   const data = await resp.json();
+  if (reqSeq !== _workspaceFetchSeq) return;
   workspaceData = data;
   loadedScanVersion = Number(data.scan_version || 0);
   currentPage = data.page || 1;
   if (selectedComms === null) {
     selectedComms = [...(data.selected_commentaries || [])];
+  } else if (Array.isArray(data.selected_commentaries)) {
+    const synced = [...data.selected_commentaries];
+    if (JSON.stringify(selectedComms) !== JSON.stringify(synced)) {
+      selectedComms = synced;
+      persistCommSelection();
+    }
   }
   if (data.target_path) {
     document.getElementById("targetInput").value = data.target_path;
@@ -692,7 +758,11 @@ function renderAll() {
 function updateCommPickerBtn() {
   const btn = document.getElementById("commPickerBtn");
   if (!btn) return;
-  const list = selectedComms || [];
+  const rawList = selectedComms || [];
+  const catalog = workspaceData?.catalog;
+  const list = (Array.isArray(catalog) && catalog.length)
+    ? rawList.filter(k => catalog.some(c => c.key === k))
+    : rawList;
   if (!list.length) {
     btn.textContent = "Commentaries (VP only) ▾";
     btn.title = "VP only — click to select commentaries";
@@ -753,6 +823,7 @@ function _commRowHtml(c, isSelected, q) {
 
 function renderCommPopoverList() {
   const listEl = document.getElementById("commPopoverList");
+  const prevScroll = listEl.scrollTop || 0;
   const catalog = workspaceData?.catalog || [];
   const byKey = new Map(catalog.map(c => [c.key, c]));
   syncCommOrderFromCatalog();
@@ -773,6 +844,7 @@ function renderCommPopoverList() {
   }
   parts.push(...unselFiltered.map(c => _commRowHtml(c, false, q)));
   listEl.innerHTML = parts.join("");
+  listEl.scrollTop = prevScroll;
 }
 
 function reorderCommDrag(srcKey, dstKey, insertAfter = false) {
@@ -863,7 +935,7 @@ function persistCommSelection() {
 function selectSingleComm(_idx, key) {
   selectedComms = [key];
   persistCommSelection();
-  closeCommPopover();
+  closeCommPopover(false);
   fetchWorkspace(1);
 }
 
@@ -879,13 +951,23 @@ function toggleCommKey(key, on) {
   persistCommSelection();
   updateCommPickerBtn();
   renderCommPopoverList();
-  fetchWorkspace(1);
+  const popOpen = document.getElementById("commPopover")?.classList?.contains("open");
+  if (popOpen) {
+    if (_commFetchTimer) clearTimeout(_commFetchTimer);
+    _commFetchPending = true;
+    _commFetchTimer = setTimeout(() => {
+      _commFetchTimer = null;
+      fetchWorkspace(1);
+    }, 120);
+  } else {
+    fetchWorkspace(1);
+  }
 }
 
 function selectNoneComms() {
   selectedComms = [];
   persistCommSelection();
-  closeCommPopover();
+  closeCommPopover(false);
   fetchWorkspace(1);
 }
 
@@ -894,22 +976,28 @@ function resetDefaultComms() {
   if (workspaceData?.target_path) {
     try { localStorage.removeItem(commStorageKey(workspaceData.target_path)); } catch (_) {}
   }
-  closeCommPopover();
+  closeCommPopover(false);
   fetchWorkspace(1);
 }
 
 function toggleCommPopover(ev) {
   ev.stopPropagation();
   const pop = document.getElementById("commPopover");
-  pop.classList.toggle("open");
-  if (pop.classList.contains("open")) {
+  const willOpen = !pop.classList.contains("open");
+  pop.classList.toggle("open", willOpen);
+  if (willOpen) {
     renderCommPopoverList();
     document.getElementById("commSearchInput").focus();
+  } else if (_commFetchPending) {
+    fetchWorkspace(1);
   }
 }
 
-function closeCommPopover() {
+function closeCommPopover(flushPending = true) {
   document.getElementById("commPopover")?.classList.remove("open");
+  if (flushPending && _commFetchPending) {
+    fetchWorkspace(1);
+  }
 }
 
 function setEccTreeDirCollapsed(dirKey, isOpen) {
@@ -1164,9 +1252,26 @@ function renderUnits() {
       ? _renderBlockBoxHtml(u.vp_block, idx)
       : `<div style="color:var(--muted); font-size:13px;">(Standalone commentary / notes without विश्वास-प्रस्तुतिः)</div>`;
 
-    const commColHtml = (u.selected_blocks && u.selected_blocks.length)
+    const activeSel = workspaceData?.selected_commentaries || [];
+    const matchedKeys = new Set((u.selected_blocks || []).map(b => b.filter_key));
+    const missingSelCount = activeSel.filter(k => !matchedKeys.has(k)).length;
+    const otherAvail = (u.available_keys || []).filter(k => !matchedKeys.has(k));
+    const metaParts = [];
+    if (activeSel.length > 0 && missingSelCount > 0) {
+      metaParts.push(`<span class="unit-comm-summary">${matchedKeys.size} of ${activeSel.length} selected in this unit</span>`);
+    }
+    if (otherAvail.length > 0) {
+      metaParts.push(
+        `<span>Also in unit:</span>`
+        + otherAvail.map(k => `<button type="button" class="avail-chip" onclick="event.stopPropagation(); toggleCommKey(${jsArg(k)}, true)" title="Show ${esc(k)}">+ ${esc(k)}</button>`).join("")
+      );
+    }
+    const unitCommMetaHtml = metaParts.length ? `<div class="unit-comm-meta">${metaParts.join("")}</div>` : "";
+
+    const commColHtml = ((u.selected_blocks && u.selected_blocks.length)
       ? u.selected_blocks.map(b => _renderBlockBoxHtml(b, idx)).join("")
-      : `<div style="color:var(--muted); font-size:13px; padding:8px;">(No block matches currently selected commentary in this unit)</div>`;
+      : `<div style="color:var(--muted); font-size:13px; padding:8px;">(No block matches currently selected commentary in this unit)</div>`)
+      + unitCommMetaHtml;
 
     return `<div class="unit-card${idx === focusedUnitIdx ? " focused" : ""}${anyUnsaved ? " has-unsaved" : ""}" data-unit-idx="${idx}" data-unit-id="${esc(u.unit_id)}" onclick="focusUnit(${idx})">
       <div class="unit-head">
@@ -1358,6 +1463,16 @@ async function loadTarget() {
     const err = await resp.json().catch(() => ({}));
     setStatus(err.detail || "Load failed", "pill-red");
     return;
+  }
+  const loadData = await resp.json().catch(() => ({}));
+  if (selectedComms === null && loadData.target_path && loadData.target_path !== tp) {
+    try {
+      const raw2 = localStorage.getItem(commStorageKey(loadData.target_path));
+      if (raw2) {
+        const parsed2 = JSON.parse(raw2);
+        if (Array.isArray(parsed2)) selectedComms = parsed2;
+      }
+    } catch (_) {}
   }
   await fetchWorkspace(1);
 }
