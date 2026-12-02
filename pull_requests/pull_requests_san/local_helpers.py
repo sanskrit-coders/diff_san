@@ -15,6 +15,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from typing import Any, AsyncIterator, Callable, Sequence
 import urllib.error
@@ -210,6 +211,129 @@ def find_free_port(preferred: int = 8770) -> int:
   return preferred
 
 
+def _active_x11_window_id() -> str | None:
+  if not os.environ.get("DISPLAY"):
+    return None
+  xdotool = shutil.which("xdotool")
+  if not xdotool:
+    return None
+  try:
+    out = subprocess.check_output([xdotool, "getactivewindow"], stderr=subprocess.DEVNULL, text=True, timeout=1.0).strip()
+    return out if out.isdigit() else None
+  except Exception:
+    return None
+
+
+def _raise_window_by_pid_or_title(*, pid: int | None = None, title: str = "", timeout_seconds: float = 2.0) -> None:
+  if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+    return
+  xdotool = shutil.which("xdotool")
+  wmctrl = shutil.which("wmctrl")
+  if not (xdotool or wmctrl):
+    return
+  deadline = time.monotonic() + max(0.1, timeout_seconds)
+  while time.monotonic() < deadline:
+    activated = False
+    if xdotool and pid:
+      try:
+        wids = subprocess.check_output(
+          [xdotool, "search", "--onlyvisible", "--pid", str(pid)],
+          stderr=subprocess.DEVNULL,
+          text=True,
+          timeout=1.0,
+        ).split()
+        for wid in wids:
+          if wid.isdigit():
+            subprocess.run([xdotool, "windowactivate", wid], stderr=subprocess.DEVNULL, stdout=subprocess.DEVNULL, check=False, timeout=1.0)
+            subprocess.run([xdotool, "windowraise", wid], stderr=subprocess.DEVNULL, stdout=subprocess.DEVNULL, check=False, timeout=1.0)
+            activated = True
+      except Exception:
+        pass
+    if not activated and wmctrl and title:
+      try:
+        res = subprocess.run([wmctrl, "-F", "-a", title], stderr=subprocess.DEVNULL, stdout=subprocess.DEVNULL, check=False, timeout=1.0)
+        if res.returncode == 0:
+          activated = True
+      except Exception:
+        pass
+    if activated:
+      return
+    time.sleep(0.08)
+
+
+def pick_directory_dialog(
+  initial_dir: str | None = None,
+  *,
+  title: str = "Select Directory",
+  fallback_dir: str | None = None,
+) -> str | None:
+  """Open a native folder picker dialog brought cleanly to the foreground when possible."""
+  start = initial_dir if (initial_dir and os.path.isdir(initial_dir)) else (fallback_dir or str(Path.home() / "gitland" / "vishvAsa"))
+  if not os.path.isdir(start):
+    start = str(Path.home())
+
+  zenity = shutil.which("zenity")
+  if zenity:
+    cmd = [zenity, "--file-selection", "--directory", f"--title={title}", "--modal", f"--filename={start.rstrip('/')}/"]
+    active_wid = _active_x11_window_id()
+    if active_wid:
+      cmd.append(f"--attach={active_wid}")
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    threading.Thread(
+      target=_raise_window_by_pid_or_title,
+      kwargs={"pid": proc.pid, "title": title, "timeout_seconds": 2.0},
+      daemon=True,
+    ).start()
+    stdout, _ = proc.communicate()
+    if proc.returncode == 0 and stdout and stdout.strip():
+      return stdout.strip()
+    return None
+
+  kdialog = shutil.which("kdialog")
+  if kdialog:
+    cmd = [kdialog, "--getexistingdirectory", start, "--title", title]
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    threading.Thread(
+      target=_raise_window_by_pid_or_title,
+      kwargs={"pid": proc.pid, "title": title, "timeout_seconds": 2.0},
+      daemon=True,
+    ).start()
+    stdout, _ = proc.communicate()
+    if proc.returncode == 0 and stdout and stdout.strip():
+      return stdout.strip()
+  return None
+
+
+def focus_app_window(
+  title_substring: str,
+  *,
+  excluded_classes: Sequence[str] = ("google-chrome.Google-chrome", "chromium.Chromium"),
+) -> bool:
+  """Activate an existing dedicated browser/app window matching ``title_substring`` on X11."""
+  if not title_substring or not os.environ.get("DISPLAY"):
+    return False
+  wmctrl = shutil.which("wmctrl")
+  if not wmctrl:
+    return False
+  try:
+    out = subprocess.check_output([wmctrl, "-lx"], stderr=subprocess.DEVNULL, text=True, timeout=1.5)
+  except Exception:
+    return False
+  needle = title_substring.lower()
+  excl_lower = {c.lower() for c in excluded_classes}
+  for raw_line in out.splitlines():
+    parts = raw_line.split(None, 4)
+    if len(parts) < 5:
+      continue
+    wid, _desk, wm_class, _host, win_title = parts
+    if wm_class.lower() in excl_lower:
+      continue
+    if needle in win_title.lower():
+      subprocess.run([wmctrl, "-i", "-a", wid], stderr=subprocess.DEVNULL, stdout=subprocess.DEVNULL, check=False, timeout=1.0)
+      return True
+  return False
+
+
 def launch_browser(url: str) -> None:
   """Open ``url`` in a Chromium app window if available, else the default browser."""
   time.sleep(0.6)
@@ -221,6 +345,13 @@ def launch_browser(url: str) -> None:
     except Exception:
       pass
   webbrowser.open(url)
+
+
+def focus_or_launch_browser(url: str, *, title_substring: str = "") -> None:
+  """Focus an existing dedicated app window matching ``title_substring`` or launch ``url`` in ``--app`` mode."""
+  if title_substring and focus_app_window(title_substring):
+    return
+  launch_browser(url)
 
 
 _PYTHON_EXE_RE = re.compile(r"^(?:python|pypy)(?:\d+(?:\.\d+)*)?$", re.I)

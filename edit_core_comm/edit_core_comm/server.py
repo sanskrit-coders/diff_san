@@ -86,27 +86,31 @@ def suggest_targets(query: str = "", vishvasa_root: Path | None = None, limit: i
 
 
 def _pick_directory_dialog(initial_dir: str | None = None) -> str | None:
-  """Open a native folder picker dialog using zenity or kdialog if available."""
-  start = initial_dir if (initial_dir and os.path.isdir(initial_dir)) else str(Path.home() / "gitland" / "vishvAsa")
-  if not os.path.isdir(start):
-    start = str(Path.home())
-  zenity = shutil.which("zenity")
-  if zenity:
-    proc = subprocess.run(
-      [zenity, "--file-selection", "--directory", f"--filename={start.rstrip('/')}/"],
-      capture_output=True,
-      text=True,
-      check=False,
-    )
-    if proc.returncode == 0 and proc.stdout.strip():
-      return proc.stdout.strip()
-    return None
-  kdialog = shutil.which("kdialog")
-  if kdialog:
-    proc = subprocess.run([kdialog, "--getexistingdirectory", start], capture_output=True, text=True, check=False)
-    if proc.returncode == 0 and proc.stdout.strip():
-      return proc.stdout.strip()
-  return None
+  """Open a native folder picker dialog in the foreground using shared local_helpers."""
+  return local_helpers.pick_directory_dialog(
+    initial_dir,
+    title="Select Directory — edit-core-comm",
+  )
+
+
+def is_hyphene_available() -> bool:
+  """Return True when local ``doc_curation.sanskrit.hyphenator.hyphene`` (with neural weights if gated) is usable."""
+  try:
+    from doc_curation.sanskrit.hyphenator import hyphene, is_neural_hyphenator_available
+    return callable(hyphene) and bool(is_neural_hyphenator_available())
+  except Exception:
+    return False
+
+
+def hyphenate_block_text(body: str, *, clause_newlines: bool = False) -> str:
+  """Hyphenate a Markdown block body using local ``doc_curation.sanskrit.hyphenator.hyphene``."""
+  try:
+    from doc_curation.sanskrit.hyphenator import hyphene, is_neural_hyphenator_available
+  except Exception as exc:
+    raise RuntimeError(f"Local hyphene is not installed: {exc}") from exc
+  if not callable(hyphene) or not is_neural_hyphenator_available():
+    raise RuntimeError("Local hyphene ONNX model/runtime is not available")
+  return str(hyphene(body, clause_newlines=clause_newlines))
 
 
 class _LoadRequest(BaseModel):
@@ -120,6 +124,12 @@ class _SaveBlockRequest(BaseModel):
   body: str
   sync_prefills: bool = True
   force: bool = False
+
+
+class _HyphenateBlockRequest(BaseModel):
+  block_id: str
+  body: str
+  clause_newlines: bool = False
 
 
 class _SaveBatchEntry(BaseModel):
@@ -282,8 +292,9 @@ def ensure_local_diff_running(
   open_browser: bool = False,
   default_port: int = DEFAULT_LOCAL_DIFF_PORT,
   popen_fn: Callable[..., Any] | None = None,
+  focus_browser_fn: Callable[[str], None] | None = None,
 ) -> str:
-  """Reuse or spawn ``local-diff-san --head`` loaded with ``paths`` and return its base URL."""
+  """Reuse or spawn ``local-diff-san --head`` loaded with ``paths`` in a dedicated browser window."""
   clean_paths = [os.path.normpath(p) for p in paths if str(p).strip()]
   existing = local_helpers.probe_running_server("local-diff-san", default_port=default_port, meta_path="/api/meta")
   if existing:
@@ -294,12 +305,13 @@ def ensure_local_diff_running(
         "mode": mode,
         "paths": clean_paths,
         "rev": "HEAD",
-        "open_browser_if_idle": bool(open_browser),
+        "open_browser_if_idle": False,
         "explicit": True,
       }
       local_helpers.post_json(base_url.rstrip("/") + "/api/compare", payload, timeout=15.0)
-    elif open_browser and not (existing.get("meta") or {}).get("has_active_ui"):
-      local_helpers.launch_browser(base_url)
+    if open_browser:
+      launcher = focus_browser_fn or (lambda u: local_helpers.focus_or_launch_browser(u, title_substring="local-diff-san"))
+      threading.Thread(target=launcher, args=(base_url,), daemon=True).start()
     return base_url
 
   cmd = [sys.executable, "-m", "local_diff_san", "--head"]
@@ -364,6 +376,7 @@ def create_app(
         "has_active_ui": store.active_sse_clients > 0,
         "has_comm_override": store.selected_commentaries_override is not None,
         "selected_commentaries": sel,
+        "has_hyphene": is_hyphene_available(),
       }
 
   @app.get("/api/events")
@@ -475,6 +488,7 @@ def create_app(
           "total_pages": 1,
           "units": [],
           "scan_version": store.scan_version,
+          "has_hyphene": is_hyphene_available(),
         }
 
       data = store.scan_data
@@ -493,6 +507,7 @@ def create_app(
         selected = list(data["default_commentaries"])
 
       sel_set = set(selected)
+      sel_rank = {k: i for i, k in enumerate(selected)}
       q = (search or "").strip().lower()
       f_filt = os.path.normpath(file_filter) if file_filter.strip() else ""
       statuses: dict[str, str] = data.get("file_statuses") or {}
@@ -502,7 +517,10 @@ def create_app(
       for u in data["units"]:
         if f_filt and os.path.normpath(u.display_file) != f_filt:
           continue
-        comm_blocks = [b for b in u.other_blocks if b.filter_key in sel_set]
+        comm_blocks = sorted(
+          (b for b in u.other_blocks if b.filter_key in sel_set),
+          key=lambda b: sel_rank.get(b.filter_key, len(selected)),
+        )
         if only_with_comm and sel_set and not comm_blocks:
           continue
         if only_dirty:
@@ -549,8 +567,10 @@ def create_app(
           ),
           "selected_blocks": [
             b.to_dict(file_statuses=statuses, hugo_base_dir=hbase)
-            for b in u.other_blocks
-            if b.filter_key in sel_set
+            for b in sorted(
+              (blk for blk in u.other_blocks if blk.filter_key in sel_set),
+              key=lambda blk: sel_rank.get(blk.filter_key, len(selected)),
+            )
           ],
           "available_keys": list(dict.fromkeys(b.filter_key for b in u.other_blocks)),
         }
@@ -575,6 +595,7 @@ def create_app(
         "total_pages": total_pages,
         "units": serialized_units,
         "scan_version": store.scan_version,
+        "has_hyphene": is_hyphene_available(),
       }
 
   def _apply_save_one(blk: core.EditableBlock, body: str, *, sync_prefills: bool, force: bool) -> dict[str, Any]:
@@ -661,6 +682,24 @@ def create_app(
         "local_diff_url": f"/api/open_local_diff?{q_args}" if q_args else "",
         "affected_files_panel": store.affected_file_entries(),
       }
+
+  @app.post("/api/hyphenate_block")
+  def api_hyphenate_block(req: _HyphenateBlockRequest) -> dict[str, Any]:
+    with store.lock:
+      if store.scan_data is None:
+        raise HTTPException(status_code=400, detail="No folder or file loaded")
+      if req.block_id not in store.block_by_id:
+        raise HTTPException(status_code=404, detail=f"Unknown block_id: {req.block_id}")
+    try:
+      hyphenated = hyphenate_block_text(req.body, clause_newlines=req.clause_newlines)
+    except RuntimeError as exc:
+      raise HTTPException(status_code=501, detail=str(exc)) from exc
+    return {
+      "ok": True,
+      "block_id": req.block_id,
+      "body": hyphenated,
+      "changed": hyphenated != req.body,
+    }
 
   @app.get("/api/open_local_diff")
   def api_open_local_diff(

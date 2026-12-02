@@ -240,18 +240,22 @@ class _SessionStore:
 
 
 def _pick_directory_dialog(initial_dir: str | None = None) -> str | None:
-  start = initial_dir if initial_dir and os.path.isdir(initial_dir) else "/home/vvasuki/gitland/vishvAsa"
-  if shutil.which("zenity"):
-    try:
-      out = subprocess.check_output(
-        ["zenity", "--file-selection", "--directory", f"--filename={start.rstrip('/')}/"],
-        stderr=subprocess.DEVNULL,
-        text=True,
-      ).strip()
-      return out or None
-    except subprocess.CalledProcessError:
-      return None
-  return None
+  try:
+    from pull_requests_san import local_helpers
+    return local_helpers.pick_directory_dialog(initial_dir, title="Select Directory — pada_svara")
+  except Exception:
+    start = initial_dir if initial_dir and os.path.isdir(initial_dir) else "/home/vvasuki/gitland/vishvAsa"
+    if shutil.which("zenity"):
+      try:
+        out = subprocess.check_output(
+          ["zenity", "--file-selection", "--directory", "--modal", f"--filename={start.rstrip('/')}/"],
+          stderr=subprocess.DEVNULL,
+          text=True,
+        ).strip()
+        return out or None
+      except subprocess.CalledProcessError:
+        return None
+    return None
 
 
 def _resolve_executable(candidates: Sequence[Path]) -> str | None:

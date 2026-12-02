@@ -1191,6 +1191,42 @@
     gap: 10px;
     flex-wrap: wrap;
   }
+  .bg-task-queue {
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+    flex-wrap: wrap;
+    gap: 5px;
+    width: 100%;
+  }
+  .bg-task-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 600;
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    color: var(--text);
+    max-width: 100%;
+    white-space: nowrap;
+  }
+  .bg-task-pill.queued { background: var(--amber-soft); color: var(--amber); border-color: #f9e79f; }
+  .bg-task-pill.running { background: var(--blue-soft); color: var(--blue); border-color: #aed6f1; }
+  .bg-task-pill.done { background: var(--green-soft); color: var(--green); border-color: #a9dfbf; }
+  .bg-task-pill.error { background: var(--red-soft); color: var(--red); border-color: #f5b7b1; }
+  .bg-task-dismiss {
+    border: none;
+    background: transparent;
+    color: inherit;
+    padding: 0 2px;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+    line-height: 1;
+  }
 </style>
 </head>
 <body>
@@ -1220,6 +1256,7 @@
     <span id="checkedUntilPill" class="checked-until-pill" style="display:none;"></span>
     <span id="statusText" style="color:var(--muted);"></span>
   </div>
+  <div id="bgTaskQueue" class="bg-task-queue" style="display:none;" aria-live="polite"></div>
   <div class="row">
     <label title="Toggle Word / Char (Grapheme \X) diff unit (Alt+W)">Unit:
       <select id="diffModeSelect" onchange="changeDiffMode()">
@@ -6495,6 +6532,9 @@ let expandedResolvedThreads = {};
 let selectedChangelistSha = "";
 let activeChangelistData = null;
 let changelistReqSeq = 0;
+let _bgTaskSeq = 1;
+const bgTaskQueue = [];
+let _bgQueueRunning = false;
 let prPartialFullMode = {};
 let prExpandedHunkWindows = {};
 let renderedDiffRows = [];
@@ -7200,6 +7240,7 @@ async function openPr(owner, repo, number, forceRefresh = false, { preserveUi = 
       `Failed to load ${repo}#${number}`
     );
     if (reqId !== prDetailReqSeq) return;
+    _applyQueuedResolveOverrides(data);
     activePrData = data;
     if (selectedChangelistSha) {
       const stillExists = (data.commits || []).some(c => c.sha === selectedChangelistSha);
@@ -7210,6 +7251,7 @@ async function openPr(owner, repo, number, forceRefresh = false, { preserveUi = 
         activeChangelistData = null;
       }
     }
+    if (reqId !== prDetailReqSeq) return;
     renderActivePr();
     savePrLocation();
     if (IS_STATIC_HOST && data && !data.summary?.is_sample && typeof saveStaticPrLastRef === "function") {
@@ -7217,6 +7259,7 @@ async function openPr(owner, repo, number, forceRefresh = false, { preserveUi = 
     }
     setStatus(forceRefresh ? `Refreshed ${repo}#${number}` : "", 2000);
   } catch (e) {
+    if (reqId !== prDetailReqSeq) return;
     showError(e.message);
     setStatus("");
   }
@@ -7308,7 +7351,7 @@ function isPrUserEditing() {
 }
 
 function shouldAutoRefreshPrFromGithub(now = Date.now()) {
-  if (!_prBackendReady || _autoRefreshInFlight) return false;
+  if (!_prBackendReady || _autoRefreshInFlight || hasPendingBgTasks()) return false;
   if (isPrUserEditing()) return false;
   const ownerEl = typeof document !== "undefined" ? document.getElementById("ownerInput") : null;
   const owner = normalizeOwnerInput(ownerEl ? ownerEl.value : "");
@@ -7386,6 +7429,7 @@ async function refreshAll({ isAuto = false } = {}) {
     populateRepoSelect(data.repos || []);
     applyPrFilters();
     if (data.active_pr) {
+      _applyQueuedResolveOverrides(data.active_pr);
       activePrData = data.active_pr;
       renderActivePr();
     } else if (!activePrKey && filteredPrs.length) {
@@ -9327,11 +9371,231 @@ async function submitFullReview(eventType) {
   }
 }
 
-async function toggleResolveThreadIdx(tk) {
-  if (!activePrKey) return;
+function _prKeyEquals(a, b) {
+  return Boolean(a && b && a.owner === b.owner && a.repo === b.repo && Number(a.number) === Number(b.number));
+}
+
+function hasPendingBgTasks() {
+  return bgTaskQueue.some(item => item.status === "queued" || item.status === "running");
+}
+
+function _hasPendingResolveForThread(prKey, threadIdStr) {
+  const tid = String(threadIdStr ?? "");
+  return bgTaskQueue.some(
+    item => (item.status === "queued" || item.status === "running")
+      && _prKeyEquals(item.prKey, prKey)
+      && item.threadIdStr === tid
+  );
+}
+
+function _bgTaskLabel(prKey, t) {
+  const fileShort = t?.path ? String(t.path).split("/").pop() : "";
+  const lineVal = t?.line ?? t?.original_line;
+  const linePart = lineVal != null ? `L${lineVal}` : "";
+  const loc = [fileShort, linePart].filter(Boolean).join(" ");
+  return loc ? `${prKey.repo}#${prKey.number} · ${loc}` : `${prKey.repo}#${prKey.number}`;
+}
+
+function dismissBgTask(taskId) {
+  const idx = bgTaskQueue.findIndex(item => item.id === taskId);
+  if (idx < 0) return;
+  const [removed] = bgTaskQueue.splice(idx, 1);
+  if (removed?.cleanupTimer && typeof clearTimeout === "function") {
+    clearTimeout(removed.cleanupTimer);
+  }
+  renderBgTaskQueue();
+}
+
+function _scheduleBgTaskAutoClear(task, delayMs = 2500) {
+  if (task.cleanupTimer && typeof clearTimeout === "function") {
+    clearTimeout(task.cleanupTimer);
+  }
+  if (typeof setTimeout !== "function") return;
+  const tid = setTimeout(() => {
+    if (task.status === "done") dismissBgTask(task.id);
+  }, delayMs);
+  if (tid && typeof tid.unref === "function") tid.unref();
+  task.cleanupTimer = tid;
+}
+
+function renderBgTaskQueue() {
+  if (typeof document === "undefined" || typeof document.getElementById !== "function") return;
+  const el = document.getElementById("bgTaskQueue");
+  if (!el) return;
+  if (!bgTaskQueue.length) {
+    el.innerHTML = "";
+    if (el.style) el.style.display = "none";
+    return;
+  }
+  if (el.style) el.style.display = "flex";
+  el.innerHTML = bgTaskQueue.map(task => {
+    const verb = task.resolve ? "Resolve" : "Unresolve";
+    const activeVerb = task.resolve ? "Resolving" : "Unresolving";
+    const doneVerb = task.resolve ? "Resolved" : "Reopened";
+    if (task.status === "queued") {
+      return `<span class="bg-task-pill queued" data-task-id="${task.id}" title="Queued: ${esc(verb)} ${esc(task.label)}">⏳ Queued: ${esc(verb)} ${esc(task.label)}</span>`;
+    }
+    if (task.status === "running") {
+      return `<span class="bg-task-pill running" data-task-id="${task.id}" title="${esc(activeVerb)} ${esc(task.label)}">⏳ ${esc(activeVerb)} ${esc(task.label)}…</span>`;
+    }
+    if (task.status === "done") {
+      return `<span class="bg-task-pill done" data-task-id="${task.id}" title="${esc(doneVerb)} ${esc(task.label)}">✓ ${esc(doneVerb)} ${esc(task.label)}</span>`;
+    }
+    const errTxt = String(task.errorText || "Failed");
+    const shortErr = errTxt.length > 48 ? `${errTxt.slice(0, 48)}…` : errTxt;
+    return `<span class="bg-task-pill error" data-task-id="${task.id}" title="${esc(verb)} ${esc(task.label)}: ${esc(errTxt)}"><span>✗ ${esc(verb)} ${esc(task.label)}: ${esc(shortErr)}</span><button type="button" class="bg-task-dismiss" title="Dismiss" onclick="dismissBgTask(${task.id})">×</button></span>`;
+  }).join("");
+}
+
+function _applyQueuedResolveOverrides(prDetail) {
+  const s = prDetail?.summary;
+  if (!s || !Array.isArray(prDetail?.review_threads)) return prDetail;
+  const targetKey = { owner: s.owner, repo: s.repo, number: s.number };
+  let applied = false;
+  for (const task of bgTaskQueue) {
+    if ((task.status !== "queued" && task.status !== "running") || !_prKeyEquals(task.prKey, targetKey)) continue;
+    const match = prDetail.review_threads.find(x => x && String(x.id ?? "") === task.threadIdStr);
+    if (match) {
+      match.is_resolved = Boolean(task.resolve);
+      applied = true;
+    }
+  }
+  if (applied) {
+    s.unresolved_comment_count = countUnresolvedThreadComments(prDetail.review_threads);
+  }
+  return prDetail;
+}
+
+function _mergePreservingFullFiles(curPr, nextPr) {
+  if (!curPr || !nextPr || !Array.isArray(curPr.files) || !Array.isArray(nextPr.files)) return nextPr;
+  const fullByPath = {};
+  for (const f of curPr.files) {
+    if (f && f.filename && f.is_full_file) fullByPath[f.filename] = f;
+  }
+  if (!Object.keys(fullByPath).length) return nextPr;
+  nextPr.files = nextPr.files.map(sf => (sf && sf.filename && !sf.is_full_file && fullByPath[sf.filename]) ? fullByPath[sf.filename] : sf);
+  return nextPr;
+}
+
+function _threadStatesMatchActivePr(curPr, nextPr) {
+  if (!curPr || !nextPr) return false;
+  const curThreads = curPr.review_threads || [];
+  const nextThreads = nextPr.review_threads || [];
+  if (curThreads.length !== nextThreads.length) return false;
+  for (let i = 0; i < curThreads.length; i++) {
+    const a = curThreads[i];
+    const b = nextThreads[i];
+    if (!a || !b) return false;
+    if (String(a.id ?? "") !== String(b.id ?? "")) return false;
+    if (Boolean(a.is_resolved) !== Boolean(b.is_resolved)) return false;
+    if ((a.comments || []).length !== (b.comments || []).length) return false;
+  }
+  if ((curPr.issue_comments || []).length !== (nextPr.issue_comments || []).length) return false;
+  if ((curPr.reviews || []).length !== (nextPr.reviews || []).length) return false;
+  return Boolean(curPr.summary?.state === nextPr.summary?.state && Boolean(curPr.merged) === Boolean(nextPr.merged));
+}
+
+function _preserveScrollAndSelectedThread(renderFn, preferredThreadIdStr = null) {
+  const mainPaneEl = typeof document !== "undefined" && typeof document.getElementById === "function"
+    ? document.getElementById("mainPane")
+    : null;
+  const prevScrollTop = mainPaneEl && typeof mainPaneEl.scrollTop === "number" ? mainPaneEl.scrollTop : null;
+  const activeTid = preferredThreadIdStr ?? (
+    _activePrCommentEl?.dataset?.threadId != null ? String(_activePrCommentEl.dataset.threadId) : null
+  );
+  renderFn();
+  if (mainPaneEl && prevScrollTop !== null) {
+    mainPaneEl.scrollTop = prevScrollTop;
+  }
+  if (activeTid && typeof document !== "undefined" && typeof document.querySelectorAll === "function") {
+    const refreshed = Array.from(document.querySelectorAll(".thread-box[data-thread-id]"))
+      .find(el => String(el.dataset?.threadId ?? "") === activeTid);
+    if (refreshed) selectActivePrCommentEl(refreshed);
+  }
+}
+
+function _applyBgResolveSuccess(task, serverPr) {
+  if (!serverPr) return;
+  _applyQueuedResolveOverrides(serverPr);
+  syncPrSummaryListAfterUpdate(serverPr, { skipRemoval: true, rerenderSidebar: true });
+  if (_prKeyEquals(activePrKey, task.prKey) && activePrData) {
+    const sameUi = _threadStatesMatchActivePr(activePrData, serverPr);
+    const merged = _mergePreservingFullFiles(activePrData, serverPr);
+    activePrData = merged;
+    if (!sameUi && !isPrUserEditing()) {
+      _preserveScrollAndSelectedThread(() => renderActivePr());
+    }
+  }
+}
+
+function _rollbackBgResolveFailure(task, errMsg) {
+  showError(`${task.resolve ? "Resolve" : "Unresolve"} failed (${task.label}): ${errMsg}`);
+  if (_hasPendingResolveForThread(task.prKey, task.threadIdStr)) return;
+  if (_prKeyEquals(activePrKey, task.prKey) && activePrData) {
+    const th = (activePrData.review_threads || []).find(x => x && String(x.id ?? "") === task.threadIdStr);
+    if (th) {
+      th.is_resolved = task.prevResolved;
+      if (activePrData.summary) {
+        activePrData.summary.unresolved_comment_count = countUnresolvedThreadComments(activePrData.review_threads);
+      }
+      if (!isPrUserEditing()) {
+        _preserveScrollAndSelectedThread(() => renderActivePr());
+      } else {
+        syncPrSummaryListAfterUpdate(activePrData, { skipRemoval: true, rerenderSidebar: true });
+      }
+    }
+    return;
+  }
+  const delta = task.resolve ? task.commentCount : -task.commentCount;
+  const updSummary = (p) => {
+    if (!p || p.owner !== task.prKey.owner || p.repo !== task.prKey.repo || Number(p.number) !== Number(task.prKey.number)) return p;
+    const nextCount = Math.max(0, Number(p.unresolved_comment_count || 0) + delta);
+    return { ...p, unresolved_comment_count: nextCount };
+  };
+  allPrs = allPrs.map(updSummary);
+  filteredPrs = filteredPrs.map(updSummary);
+  renderPrSidebar();
+}
+
+async function _drainBgTaskQueue() {
+  if (_bgQueueRunning) return;
+  _bgQueueRunning = true;
+  try {
+    while (true) {
+      const task = bgTaskQueue.find(item => item.status === "queued");
+      if (!task) break;
+      task.status = "running";
+      renderBgTaskQueue();
+      try {
+        const { owner, repo, number } = task.prKey;
+        const data = await apiJson(
+          `/api/pr/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${number}/resolve_thread`,
+          { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ thread_id: task.threadId, resolve: task.resolve, ...task.diffOpts }) },
+          "Failed to update thread state"
+        );
+        task.status = "done";
+        renderBgTaskQueue();
+        _scheduleBgTaskAutoClear(task, 2500);
+        _applyBgResolveSuccess(task, data?.pr);
+      } catch (e) {
+        task.status = "error";
+        task.errorText = e?.message || "Failed to update thread state";
+        renderBgTaskQueue();
+        _rollbackBgResolveFailure(task, task.errorText);
+      }
+    }
+  } finally {
+    _bgQueueRunning = false;
+  }
+}
+
+function toggleResolveThreadIdx(tk) {
+  if (!activePrKey || !activePrData) return null;
   const t = threadRegistry[tk];
-  if (!t) return;
-  const resolve = !t.is_resolved;
+  if (!t) return null;
+  const prKey = { owner: activePrKey.owner, repo: activePrKey.repo, number: activePrKey.number };
+  const prevResolved = Boolean(t.is_resolved);
+  const resolve = !prevResolved;
   const threadIdStr = String(t.id ?? "");
   const wasFocusedThread = Boolean(
     _activePrCommentEl
@@ -9339,27 +9603,36 @@ async function toggleResolveThreadIdx(tk) {
       || (_activePrCommentEl.dataset?.tk != null && Number(_activePrCommentEl.dataset.tk) === tk))
   );
   showError("");
-  setStatus(resolve ? "Resolving thread..." : "Unresolving thread...");
-  try {
-    const { owner, repo, number } = activePrKey;
-    const data = await apiJson(
-      `/api/pr/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${number}/resolve_thread`,
-      { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ thread_id: t.id, resolve, ...getDiffOptions() }) },
-      "Failed to update thread state"
-    );
-    if (resolve) delete expandedResolvedThreads[threadIdStr];
-    activePrData = data.pr;
-    renderActivePr();
-    if (wasFocusedThread && threadIdStr && typeof document !== "undefined" && typeof document.querySelectorAll === "function") {
-      const refreshed = Array.from(document.querySelectorAll(".thread-box[data-thread-id]"))
-        .find(el => String(el.dataset?.threadId ?? "") === threadIdStr);
-      if (refreshed) selectActivePrCommentEl(refreshed);
-    }
-    setStatus(resolve ? "Thread resolved" : "Thread reopened", 2000);
-  } catch (e) {
-    showError(e.message);
-    setStatus("");
+  const task = {
+    id: _bgTaskSeq++,
+    kind: "resolve",
+    prKey,
+    threadId: t.id,
+    threadIdStr,
+    resolve,
+    prevResolved,
+    commentCount: (t.comments || []).length,
+    label: _bgTaskLabel(prKey, t),
+    diffOpts: getDiffOptions(),
+    status: "queued",
+    errorText: "",
+    cleanupTimer: null,
+  };
+  bgTaskQueue.push(task);
+
+  // Optimistic update returns control immediately so the user can keep clicking or switch PRs.
+  t.is_resolved = resolve;
+  if (resolve) delete expandedResolvedThreads[threadIdStr];
+  if (activePrData.summary && Array.isArray(activePrData.review_threads)) {
+    activePrData.summary.unresolved_comment_count = countUnresolvedThreadComments(activePrData.review_threads);
   }
+  _preserveScrollAndSelectedThread(
+    () => renderActivePr(),
+    wasFocusedThread && threadIdStr ? threadIdStr : null
+  );
+  renderBgTaskQueue();
+  void _drainBgTaskQueue();
+  return task;
 }
 
 async function loadFullFile(fi, { fromGap = false } = {}) {

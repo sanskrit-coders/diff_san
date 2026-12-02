@@ -2075,6 +2075,96 @@ def test_frontend_js_renders_char_diffs_and_comments(tmp_path: Path):
     "  if (!locFetches.some(u => u.includes('owner=vishvAsa') && u.includes('state=pend_comm')) || activePrKey?.number !== 11) {\n"
     "    throw new Error('PR init() with explicit CLI meta unexpectedly overrode defaults with localStorage: ' + JSON.stringify({ activePrKey, locFetches }));\n"
     "  }\n"
+    "  // Background resolve queue: optimistic UI + immediate PR switching + top-left task pills + rollback on failure\n"
+    "  bgTaskQueue.slice().forEach(x => dismissBgTask(x.id));\n"
+    "  const savedClone = JSON.parse(JSON.stringify(savedPrDetail));\n"
+    "  savedClone.summary = Object.assign({}, savedPrSummary, { comment_count: 2, thread_count: 2, unresolved_comment_count: 2 });\n"
+    "  savedClone.review_threads = [\n"
+    "    { id: 'PRRT_q1', path: '01.md', line: 2, original_line: 2, side: 'RIGHT', is_resolved: false, is_outdated: false, comments: [{ id: 501, author: 'a', body: 'q1', created_at: '' }] },\n"
+    "    { id: 'PRRT_q2', path: '02.md', line: 3, original_line: 3, side: 'RIGHT', is_resolved: false, is_outdated: false, comments: [{ id: 502, author: 'a', body: 'q2', created_at: '' }] },\n"
+    "  ];\n"
+    "  const otherClone = JSON.parse(JSON.stringify(samplePr));\n"
+    "  otherClone.summary = Object.assign({}, firstPrSummary, { unresolved_comment_count: 1 });\n"
+    "  otherClone.review_threads = [\n"
+    "    { id: 'PRRT_other', path: '01.md', line: 2, original_line: 2, side: 'RIGHT', is_resolved: false, is_outdated: false, comments: [{ id: 601, author: 'a', body: 'other', created_at: '' }] },\n"
+    "  ];\n"
+    "  const deferredResolves = [];\n"
+    "  global.fetch = async (url, opts) => {\n"
+    "    if (url.includes('/resolve_thread')) {\n"
+    "      const parsed = JSON.parse(opts.body);\n"
+    "      return await new Promise((resolveFetch) => {\n"
+    "        deferredResolves.push({\n"
+    "          body: parsed,\n"
+    "          succeed() {\n"
+    "            const th = savedClone.review_threads.find(x => x.id === parsed.thread_id);\n"
+    "            if (th) th.is_resolved = Boolean(parsed.resolve);\n"
+    "            savedClone.summary.unresolved_comment_count = savedClone.review_threads.filter(x => !x.is_resolved).length;\n"
+    "            const respPr = JSON.parse(JSON.stringify(savedClone));\n"
+    "            resolveFetch({ ok: true, json: async () => ({ thread: { id: parsed.thread_id, isResolved: parsed.resolve }, pr: respPr }) });\n"
+    "          },\n"
+    "          fail(msg) {\n"
+    "            resolveFetch({ ok: false, status: 500, json: async () => ({ detail: msg }) });\n"
+    "          },\n"
+    "        });\n"
+    "      });\n"
+    "    }\n"
+    "    if (url.includes('/api/pr/sanskrit-coders/stotra/77')) return { ok: true, json: async () => JSON.parse(JSON.stringify(savedClone)) };\n"
+    "    if (url.includes('/api/pr/sanskrit-coders/other/11')) return { ok: true, json: async () => JSON.parse(JSON.stringify(otherClone)) };\n"
+    "    return origFetchForLoc(url, opts);\n"
+    "  };\n"
+    "  allPrs = [Object.assign({}, otherClone.summary), Object.assign({}, savedClone.summary)];\n"
+    "  filteredPrs = allPrs.slice();\n"
+    "  await openPr('sanskrit-coders', 'stotra', 77, false);\n"
+    "  const tkQ1 = threadRegistry.findIndex(x => x && x.id === 'PRRT_q1');\n"
+    "  const tkQ2 = threadRegistry.findIndex(x => x && x.id === 'PRRT_q2');\n"
+    "  if (tkQ1 < 0 || tkQ2 < 0) throw new Error('Expected both q1 and q2 threads rendered');\n"
+    "  const t1 = toggleResolveThreadIdx(tkQ1);\n"
+    "  const tkQ2After = threadRegistry.findIndex(x => x && x.id === 'PRRT_q2');\n"
+    "  const t2 = toggleResolveThreadIdx(tkQ2After);\n"
+    "  if (!t1 || !t2 || deferredResolves.length !== 1) {\n"
+    "    throw new Error('Expected synchronous enqueue of both resolves with FIFO single in-flight fetch');\n"
+    "  }\n"
+    "  if (!activePrData.review_threads[0].is_resolved || !activePrData.review_threads[1].is_resolved || activePrData.summary.unresolved_comment_count !== 0) {\n"
+    "    throw new Error('Optimistic resolve did not update threads/counts immediately');\n"
+    "  }\n"
+    "  const qHtmlPending = elems['bgTaskQueue'].innerHTML;\n"
+    "  if (elems['bgTaskQueue'].style.display !== 'flex' || !qHtmlPending.includes('Resolving stotra#77 · 01.md L2') || !qHtmlPending.includes('Queued: Resolve stotra#77 · 02.md L3')) {\n"
+    "    throw new Error('Top-left bgTaskQueue did not display running and queued task statuses: ' + qHtmlPending);\n"
+    "  }\n"
+    "  // Immediately switch to PR #11 BEFORE any resolve completes\n"
+    "  await openPr('sanskrit-coders', 'other', 11, false);\n"
+    "  if (activePrKey?.number !== 11 || activePrData?.summary?.number !== 11) {\n"
+    "    throw new Error('Switching to PR #11 failed while resolves were queued');\n"
+    "  }\n"
+    "  deferredResolves[0].succeed();\n"
+    "  await new Promise(r => setTimeout(r, 15));\n"
+    "  if (deferredResolves.length !== 2) throw new Error('Second queued resolve did not start after first finished');\n"
+    "  if (activePrKey?.number !== 11 || activePrData?.summary?.number !== 11) {\n"
+    "    throw new Error('Completing background resolve overwrote active PR #11!');\n"
+    "  }\n"
+    "  // While t2 is still pending on #77, #77 summary count keeps t2's optimistic override (=0)\n"
+    "  const sum77Mid = allPrs.find(p => p.number === 77);\n"
+    "  if (!sum77Mid || sum77Mid.unresolved_comment_count !== 0) {\n"
+    "    throw new Error('Expected queued override preserved on PR #77 summary mid-queue: ' + JSON.stringify(sum77Mid));\n"
+    "  }\n"
+    "  deferredResolves[1].fail('Mock 500 error');\n"
+    "  await new Promise(r => setTimeout(r, 15));\n"
+    "  if (activePrKey?.number !== 11 || activePrData?.summary?.number !== 11) {\n"
+    "    throw new Error('Failed background resolve on #77 disturbed active PR #11');\n"
+    "  }\n"
+    "  const sum77Rollback = allPrs.find(p => p.number === 77);\n"
+    "  if (!sum77Rollback || sum77Rollback.unresolved_comment_count !== 1) {\n"
+    "    throw new Error('Failed background resolve did not roll back sidebar unresolved count for #77: ' + JSON.stringify(sum77Rollback));\n"
+    "  }\n"
+    "  const qHtmlSettled = elems['bgTaskQueue'].innerHTML;\n"
+    "  if (!qHtmlSettled.includes('Resolved stotra#77 · 01.md L2') || !qHtmlSettled.includes('Mock 500 error') || !qHtmlSettled.includes('dismissBgTask(')) {\n"
+    "    throw new Error('Top-left bgTaskQueue did not render done and dismissible error pills: ' + qHtmlSettled);\n"
+    "  }\n"
+    "  dismissBgTask(t1.id);\n"
+    "  dismissBgTask(t2.id);\n"
+    "  if (elems['bgTaskQueue'].style.display !== 'none') {\n"
+    "    throw new Error('Dismissing settled tasks did not hide bgTaskQueue');\n"
+    "  }\n"
     "  global.fetch = origFetchForLoc;\n"
     "})().catch(err => { console.error(err); process.exit(1); });\n"
   )
@@ -2444,3 +2534,113 @@ def test_kill_other_server_instances_and_main_lifecycle(tmp_path: Path, monkeypa
     )
   ).get("/api/meta").json()
   assert cli_meta["explicit_owner"] is True and cli_meta["explicit_state"] is True and cli_meta["explicit_repo"] is True
+
+
+def test_concurrent_get_pr_does_not_block_on_resolve_thread():
+  import threading
+  from pull_requests_san import pr_review
+
+  started = threading.Event()
+  release = threading.Event()
+  resolved_flags = {"PRRT_1": False}
+
+  def _make_detail(number: int, resolved: bool) -> pr_review.PullRequestDetail:
+    summary = pr_review.PullRequestSummary(
+      owner="vishvAsa",
+      repo="testRepo",
+      repo_full_name="vishvAsa/testRepo",
+      number=number,
+      title=f"PR #{number}",
+      url=f"https://github.com/vishvAsa/testRepo/pull/{number}",
+      state="open",
+      is_draft=False,
+      author="vvasuki",
+      created_at="",
+      updated_at="",
+      unresolved_comment_count=0 if resolved else 1,
+    )
+    return pr_review.PullRequestDetail(
+      summary=summary,
+      body="",
+      review_threads=[
+        pr_review.ReviewThread(
+          id=f"PRRT_{number}",
+          path="01.md",
+          line=1,
+          original_line=1,
+          side="RIGHT",
+          is_resolved=resolved,
+          is_outdated=False,
+          comments=[pr_review.ReviewComment(id=number, author="vvasuki", body="hi", created_at="")],
+        )
+      ],
+    )
+
+  class _BlockingResolveClient:
+    local_org_dir = None
+
+    def get_pull_request_detail(self, owner: str, repo: str, number: int, **_kw):
+      return _make_detail(number, resolved_flags.get("PRRT_1", False) if number == 1 else False)
+
+    def resolve_review_thread(self, thread_id: str, *, resolve: bool = True):
+      started.set()
+      assert release.wait(timeout=5.0), "Timed out waiting for release signal"
+      resolved_flags[thread_id] = resolve
+      return {"id": thread_id, "isResolved": resolve}
+
+  session = pr_review.PRReviewSession(client=_BlockingResolveClient())
+  res_box: dict[str, object] = {}
+
+  def _run_resolve():
+    res_box["out"] = session.resolve_thread("vishvAsa", "testRepo", 1, "PRRT_1", resolve=True)
+
+  th = threading.Thread(target=_run_resolve, daemon=True)
+  th.start()
+  assert started.wait(timeout=2.0)
+
+  # Reading a different PR must complete immediately without waiting on PR #1's resolve lock.
+  other = session.get_pr("vishvAsa", "testRepo", 2)
+  assert other.summary.number == 2
+
+  release.set()
+  th.join(timeout=3.0)
+  assert not th.is_alive()
+  assert res_box["out"]["detail"].review_threads[0].is_resolved is True
+
+
+def test_local_helpers_focus_app_window_and_foreground_browse(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+  from pull_requests_san import local_helpers
+
+  wm_lines = (
+    "0x08a00046  0 google-chrome.Google-chrome  vv2406 local-diff-san - Google Chrome\n"
+    "0x09b00011  0 127.0.0.1.Google-chrome  vv2406 local-diff-san — Sanskrit Local Diff\n"
+  )
+  calls: list[list[str]] = []
+  with monkeypatch.context() as mp:
+    mp.setenv("DISPLAY", ":1")
+    mp.setattr(local_helpers.shutil, "which", lambda cmd: f"/usr/bin/{cmd}" if cmd in ("wmctrl", "zenity", "xdotool") else None)
+    mp.setattr(local_helpers.subprocess, "check_output", lambda cmd, **kw: wm_lines if cmd[0].endswith("wmctrl") else "12345\n")
+    mp.setattr(local_helpers.subprocess, "run", lambda cmd, **kw: calls.append(list(cmd)) or types.SimpleNamespace(returncode=0))
+    import types
+    assert local_helpers.focus_app_window("local-diff-san") is True
+    # Must select dedicated 127.0.0.1 app container 0x09b00011, NOT general Chrome tab 0x08a00046
+    assert any(c == ["/usr/bin/wmctrl", "-i", "-a", "0x09b00011"] for c in calls), calls
+
+    popen_cmds: list[list[str]] = []
+
+    class _FakeProc:
+      pid = 99999
+      returncode = 0
+
+      def communicate(self):
+        return (str(tmp_path) + "\n", "")
+
+    def _fake_popen(cmd, **kw):
+      popen_cmds.append(list(cmd))
+      return _FakeProc()
+
+    mp.setattr(local_helpers.subprocess, "Popen", _fake_popen)
+    mp.setattr(local_helpers.threading, "Thread", lambda *a, **kw: types.SimpleNamespace(start=lambda: None))
+    picked = local_helpers.pick_directory_dialog(str(tmp_path), title="Pick Test Dir")
+    assert picked == str(tmp_path)
+    assert popen_cmds and "--modal" in popen_cmds[0] and "--attach=12345" in popen_cmds[0] and "--title=Pick Test Dir" in popen_cmds[0]

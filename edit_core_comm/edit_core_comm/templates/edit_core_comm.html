@@ -6,6 +6,9 @@
 <title>edit-core-comm — Core &amp; Commentary Editor</title>
 <style>
 /* {{SHARED_DIFF_CSS}} */
+  .workspace {
+    grid-template-columns: 270px minmax(0, 1fr);
+  }
   .sidebar-split {
     display: flex;
     flex-direction: column;
@@ -20,6 +23,7 @@
     flex: 1 1 48%;
   }
   .file-item, .affected-item {
+    flex: 0 0 auto;
     border: 1px solid var(--border);
     border-radius: 6px;
     padding: 6px 8px;
@@ -112,11 +116,11 @@
     gap: 14px;
   }
   .unit-card {
+    flex: 0 0 auto;
     background: var(--surface);
     border: 1.5px solid var(--border);
     border-radius: 9px;
     box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
-    overflow: hidden;
   }
   .unit-card.focused {
     border-color: var(--accent);
@@ -128,6 +132,7 @@
   .unit-head {
     background: var(--surface-2);
     border-bottom: 1px solid var(--border);
+    border-radius: 7px 7px 0 0;
     padding: 7px 12px;
     display: flex;
     align-items: center;
@@ -151,6 +156,9 @@
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     gap: 0;
   }
+  .editor-cols.stacked {
+    grid-template-columns: minmax(0, 1fr);
+  }
   @media (max-width: 1050px) {
     .editor-cols { grid-template-columns: 1fr; }
   }
@@ -165,6 +173,10 @@
     border-right: 1px solid var(--border);
     background: #fffdfb;
   }
+  .editor-cols.stacked .pane-col.vp-col {
+    border-right: none;
+    border-bottom: 1px solid var(--border);
+  }
   @media (max-width: 1050px) {
     .pane-col.vp-col {
       border-right: none;
@@ -172,6 +184,7 @@
     }
   }
   .block-box {
+    flex: 0 0 auto;
     border: 1px solid var(--border);
     border-radius: 7px;
     background: var(--surface);
@@ -183,6 +196,24 @@
   .block-box.unsaved {
     border-color: var(--amber);
     background: #fffdf5;
+  }
+  .block-box.find-cur {
+    outline: 2.5px solid #f59e0b;
+    outline-offset: 1px;
+    box-shadow: 0 0 0 4px rgba(245, 158, 11, 0.22);
+  }
+  .unit-card.find-cur {
+    border-color: #d97706;
+  }
+  main.editor-main:focus { outline: none; }
+  .find-hit-badge {
+    font-size: 11px;
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: #fef3c7;
+    color: #92400e;
+    border: 1px solid #f59e0b;
+    font-weight: 700;
   }
   .block-head {
     display: flex;
@@ -205,6 +236,7 @@
     word-break: break-all;
   }
   textarea.block-editor {
+    flex: 0 0 auto;
     width: 100%;
     min-height: 92px;
     resize: vertical;
@@ -261,47 +293,48 @@
     gap: 3px;
   }
   .comm-row {
+    flex: 0 0 auto;
     display: flex;
     align-items: center;
     gap: 6px;
     padding: 4px 6px;
     border-radius: 5px;
+    border: 1px solid transparent;
     font-size: 13px;
     cursor: pointer;
+    user-select: none;
   }
   .comm-row:hover { background: var(--surface-2); }
+  .comm-row.selected-row {
+    background: var(--accent-soft);
+    border-color: #e6d2bf;
+  }
+  .comm-row.dragging { opacity: 0.45; }
+  .comm-row.drag-over-top { border-top: 2px solid var(--accent); }
+  .comm-row.drag-over-bottom { border-bottom: 2px solid var(--accent); }
+  .drag-handle {
+    cursor: grab;
+    color: var(--muted);
+    font-size: 14px;
+    line-height: 1;
+    padding: 0 3px;
+    letter-spacing: -1px;
+  }
+  .drag-handle:active { cursor: grabbing; }
+  .comm-divider {
+    font-size: 11px;
+    color: var(--muted);
+    padding: 4px 6px 2px;
+    border-top: 1px solid var(--border);
+    margin-top: 3px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
   .comm-row-label {
     flex: 1;
     font-family: var(--dev);
     font-size: 15px;
     color: var(--text);
-  }
-  .comm-chips {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    flex-wrap: wrap;
-  }
-  .comm-chip {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    padding: 2px 7px;
-    border-radius: 999px;
-    border: 1px solid #d5bfa8;
-    background: var(--accent-soft);
-    color: var(--accent);
-    font-family: var(--dev);
-    font-size: 13.5px;
-    font-weight: 600;
-  }
-  .comm-chip button {
-    border: none;
-    background: transparent;
-    padding: 0 2px;
-    color: var(--accent);
-    font-size: 13px;
-    cursor: pointer;
   }
   .suggest-wrap {
     position: relative;
@@ -339,6 +372,10 @@
     border: 1px solid var(--border);
     color: var(--muted);
   }
+  button.green .kbd-hint {
+    background: rgba(255, 255, 255, 0.22);
+    color: #fff;
+  }
 </style>
 </head>
 <body>
@@ -349,13 +386,14 @@
       <input id="targetInput" type="text" style="width:100%;" placeholder="Folder or .md file path..." autocomplete="off" />
       <div id="suggestBox" class="suggest-box"></div>
     </div>
-    <button type="button" onclick="browseTarget()">Browse…</button>
+    <button id="browseBtn" type="button" onclick="browseTarget()" title="Browse folder (Alt+B)"><u class="sc-key sc-alt">B</u>rowse…</button>
     <button type="button" class="primary" onclick="loadTarget()">Load</button>
-    <button type="button" onclick="rescanTarget()" title="Rescan files on disk (Ctrl+R)">↻ Rescan</button>
+    <button id="rescanBtn" type="button" onclick="rescanTarget()" title="Rescan files on disk (Ctrl+R)">↻ <u class="sc-key sc-ctrl">R</u>escan</button>
     <span id="statusText" class="pill"></span>
     <span id="unsavedPill" class="pill pill-amber" style="display:none;">0 unsaved</span>
     <button id="saveAllBtn" type="button" class="green" onclick="saveAllDirty()" style="display:none;" title="Save all modified blocks (Ctrl+Shift+S)">Save All</button>
-    <a id="headerDiffAllLink" class="diff-link" href="/api/open_local_diff?scope=all" target="_blank" rel="noopener noreferrer" style="display:none;" title="Launch local-diff-san on all affected files">local-diff-san ↗</a>
+    <a id="headerDiffAllLink" class="diff-link" href="/api/open_local_diff?scope=all" onclick="event.preventDefault(); launchLocalDiff({ scope: 'all' });" style="display:none;" title="Launch local-diff-san in dedicated window (Alt+D)">local-diff-san ↗</a>
+    <button id="helpBtn" class="small" type="button" title="About &amp; keyboard shortcuts (?)" onclick="toggleHelpPane()">?</button>
   </div>
   <div class="row">
     <div class="comm-picker-wrap">
@@ -366,18 +404,23 @@
           <button type="button" class="small" onclick="selectNoneComms()">VP Only</button>
           <button type="button" class="small" onclick="resetDefaultComms()">Default</button>
         </div>
-        <div style="font-size:11.5px; color:var(--muted);">Click name to switch; check boxes to show multiple side-by-side.</div>
+        <div style="font-size:11.5px; color:var(--muted);">Click name to switch; check boxes to multi-select; drag ⋮⋮ to reorder.</div>
         <div id="commPopoverList" class="comm-list"></div>
       </div>
     </div>
-    <div id="commChips" class="comm-chips"></div>
     <label title="Show only units containing at least one selected commentary">
       <input id="onlyWithCommChk" type="checkbox" onchange="onFilterChange()" /> With selected comm
     </label>
     <label title="Show only units touching edited or git-dirty files">
       <input id="onlyDirtyChk" type="checkbox" onchange="onFilterChange()" /> Dirty/Edited only
     </label>
-    <input id="searchInput" type="text" placeholder="Search text / heading..." oninput="debouncedSearch()" style="width:170px;" />
+    <input id="searchInput" type="text" placeholder="Filter units / heading..." oninput="debouncedSearch()" style="width:170px;" />
+    <label title="Toggle Stacked / Side-by-side layout (Alt+W)">Layout
+      <select id="layoutSel" onchange="onLayoutChange()">
+        <option value="stacked" selected>Stacked (Below VP)</option>
+        <option value="side">Side-by-side</option>
+      </select>
+    </label>
     <label>Per page
       <select id="pageSizeSel" onchange="onFilterChange()">
         <option value="20" selected>20</option>
@@ -389,7 +432,29 @@
     <button type="button" onclick="bumpFont(-2)" title="Smaller Devanagari font">A-</button>
     <button type="button" onclick="bumpFont(2)" title="Larger Devanagari font">A+</button>
   </div>
+  <div id="headerThirdRow" class="row header-third-row">
+    <div id="diffFindBar" class="diff-find-bar">
+      <label title="Find text or combining marks like ँ across blocks (Ctrl+F)">🔍 <u class="sc-key sc-ctrl">F</u>ind: <input id="diffFindInput" type="text" placeholder="Find (ँ, ᳓, text)..." oninput="runDiffFind(this.value)" onkeydown="if(event.key==='Enter'){event.preventDefault(); stepDiffFind(event.shiftKey ? -1 : 1);}else if(event.key==='Escape'){event.preventDefault(); event.stopPropagation(); closeDiffFindBar();}" /></label>
+      <span id="diffFindCount" class="diff-find-count"></span>
+      <button id="diffFindPrevBtn" class="small" type="button" title="Previous match (Shift+Enter / Ctrl+Shift+G)" onclick="stepDiffFind(-1)">▲</button>
+      <button id="diffFindNextBtn" class="small" type="button" title="Next match (Enter / Ctrl+G)" onclick="stepDiffFind(1)">▼</button>
+      <button id="diffFindCloseBtn" class="small" type="button" title="Clear find (Esc)" onclick="closeDiffFindBar()">✕</button>
+    </div>
+  </div>
 </header>
+<div id="helpPane" class="settings-drawer help-drawer" style="display:none;">
+  <div class="row" style="justify-content:space-between;">
+    <strong style="font-size:19px;">Core &amp; Commentary Editor (edit-core-comm)</strong>
+    <button id="closeHelpBtn" class="small" type="button" onclick="closeHelpPane()">✕ Close</button>
+  </div>
+  <div id="shortcutFooter" style="color:var(--muted); font-size:15px; padding:4px 0;"><strong>Shortcuts:</strong> <strong>Hold Alt/Ctrl</strong> Highlight button shortcut letters • <strong>Ctrl+F</strong> Find in blocks (supports ँ, ᳓) • <strong>Ctrl+G</strong> / <strong>Ctrl+Shift+G</strong> Next/Prev find • <strong>Ctrl+S</strong> / <strong>Ctrl+Enter</strong> Save block • <strong>Ctrl+Shift+S</strong> Save all dirty • <strong>Alt+H</strong> Hyphenate block • <strong>Alt+G</strong> Lookup word in GoldenDict • <strong>Alt+D</strong> Open affected files in local-diff-san window • <strong>Alt+B</strong> Browse folder • <strong>Alt+W</strong> Toggle Stacked/Side-by-side layout • <strong>Ctrl+R</strong> Rescan disk • <strong>Ctrl+PgUp</strong>/<strong>PgDn</strong> Prev/Next sidebar file • <strong>Shift+PgUp</strong>/<strong>PgDn</strong> Prev/Next page • <strong>j</strong>/<strong>k</strong> or <strong>↑</strong>/<strong>↓</strong> Prev/Next unit • <strong>←</strong>/<strong>→</strong> inside Devanagari conjuncts (e.g. स्स) steps at halant boundaries • <strong>?</strong> About/Shortcuts • <strong>Esc</strong> Close popover / find / help</div>
+  <footer id="aboutFooter" class="about-footer">
+    <div>
+      <strong>diff_san — edit-core-comm</strong> (<a href="https://github.com/sanskrit-coders/diff_san" target="_blank" rel="noopener noreferrer">github.com/sanskrit-coders/diff_san</a>) —
+      Focused editor for <code>विश्वास-प्रस्तुतिः</code> and selected commentary blocks with canonical/static block write-back, <code>js_include</code> prefill sync, local <code>hyphene</code> hyphenation, and dedicated <code>local-diff-san</code> diffs.
+    </div>
+  </footer>
+</div>
 
 <div class="workspace">
   <aside class="sidebar">
@@ -406,7 +471,7 @@
           <span>Affected Files</span>
           <span class="row" style="gap:4px;">
             <button type="button" class="small" onclick="refreshGit()" title="Refresh git status">↻</button>
-            <a id="sidebarDiffAllLink" class="diff-link" href="/api/open_local_diff?scope=all" target="_blank" rel="noopener noreferrer" title="Launch local-diff-san on all affected files">All ↗</a>
+            <a id="sidebarDiffAllLink" class="diff-link" href="/api/open_local_diff?scope=all" onclick="event.preventDefault(); launchLocalDiff({ scope: 'all' });" title="Launch local-diff-san on all affected files">All ↗</a>
           </span>
         </div>
         <div id="affectedList" class="scroll-list"></div>
@@ -414,7 +479,7 @@
     </div>
   </aside>
 
-  <main class="editor-main">
+  <main class="editor-main" id="mainPane" tabindex="-1">
     <div class="main-toolbar">
       <div id="summaryText" style="color:var(--muted);">No folder or file loaded.</div>
       <div class="row">
@@ -429,8 +494,13 @@
 
 <script>
 const FONT_KEY = "ecc_dev_font_px";
+const LAYOUT_KEY = "ecc_layout_mode";
+let layoutMode = "stacked";
 let workspaceData = null;
 let selectedComms = null; // null => backend default; [] => VP only
+let commOrder = [];
+let draggedCommKey = null;
+let justDraggedComm = false;
 let currentFileFilter = "";
 let currentPage = 1;
 let focusedUnitIdx = 0;
@@ -441,6 +511,11 @@ let searchTimer = null;
 let suggestTimer = null;
 let suggestCursor = -1;
 let eventSource = null;
+const _eccFileTreeCollapsed = {};
+let _diffFindMatches = [];
+let _diffFindIdx = -1;
+let _diffFindQuery = "";
+let _eccLastActiveBlockId = null;
 
 function esc(s) {
   return String(s ?? "")
@@ -464,6 +539,25 @@ function applySavedFont() {
   const saved = Number(localStorage.getItem(FONT_KEY) || "23");
   const clamped = Math.max(15, Math.min(38, isNaN(saved) ? 23 : saved));
   document.documentElement.style.setProperty("--dev-font-size", clamped + "px");
+}
+
+function applySavedLayout() {
+  try {
+    const saved = localStorage.getItem(LAYOUT_KEY);
+    layoutMode = (saved === "side" || saved === "stacked") ? saved : "stacked";
+  } catch (_) {
+    layoutMode = "stacked";
+  }
+  const sel = document.getElementById("layoutSel");
+  if (sel) sel.value = layoutMode;
+}
+
+function onLayoutChange() {
+  const sel = document.getElementById("layoutSel");
+  layoutMode = (sel && sel.value === "side") ? "side" : "stacked";
+  try { localStorage.setItem(LAYOUT_KEY, layoutMode); } catch (_) {}
+  document.querySelectorAll(".editor-cols").forEach(el => el.classList.toggle("stacked", layoutMode === "stacked"));
+  autoSizeAllTextareas();
 }
 
 function bumpFont(delta) {
@@ -585,7 +679,8 @@ async function fetchWorkspace(page = 1) {
 }
 
 function renderAll() {
-  renderCommChips();
+  updateCommPickerBtn();
+  syncCommOrderFromCatalog();
   renderCommPopoverList();
   renderFilesSidebar();
   renderAffectedSidebar();
@@ -594,36 +689,169 @@ function renderAll() {
   updateUnsavedChrome();
 }
 
-function renderCommChips() {
-  const wrap = document.getElementById("commChips");
+function updateCommPickerBtn() {
+  const btn = document.getElementById("commPickerBtn");
+  if (!btn) return;
   const list = selectedComms || [];
   if (!list.length) {
-    wrap.innerHTML = `<span class="pill" style="color:var(--muted);">VP Only</span>`;
-    return;
+    btn.textContent = "Commentaries (VP only) ▾";
+    btn.title = "VP only — click to select commentaries";
+  } else {
+    btn.textContent = `Commentaries (${list.length}) ▾`;
+    btn.title = "Selected: " + list.join(" · ");
   }
-  wrap.innerHTML = list.map((k, i) => `
-    <span class="comm-chip">${esc(k)}<button type="button" title="Remove" onclick="removeCommKey(${i})">×</button></span>
-  `).join("");
+}
+
+function commOrderStorageKey(targetPath) {
+  return "ecc_comm_order:" + String(targetPath || "");
+}
+
+function syncCommOrderFromCatalog() {
+  const catKeys = (workspaceData?.catalog || []).map(c => c.key);
+  const catSet = new Set(catKeys);
+  let savedOrder = [];
+  if (workspaceData?.target_path) {
+    try {
+      const raw = localStorage.getItem(commOrderStorageKey(workspaceData.target_path));
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) savedOrder = parsed.filter(k => catSet.has(k));
+      }
+    } catch (_) {}
+  }
+  const base = commOrder.length ? commOrder.filter(k => catSet.has(k)) : savedOrder;
+  const seen = new Set(base);
+  const merged = [...base];
+  for (const k of catKeys) {
+    if (!seen.has(k)) merged.push(k);
+  }
+  commOrder = merged;
+}
+
+function persistCommOrder() {
+  if (workspaceData?.target_path) {
+    try { localStorage.setItem(commOrderStorageKey(workspaceData.target_path), JSON.stringify(commOrder)); } catch (_) {}
+  }
+}
+
+function _commRowHtml(c, isSelected, q) {
+  const idx = 0;
+  const kArg = jsArg(c.key);
+  const checked = isSelected ? "checked" : "";
+  const selCls = isSelected ? " selected-row" : "";
+  const dragAttrs = q
+    ? ""
+    : ` draggable="true" ondragstart="onCommDragStart(event, ${kArg})" ondragover="onCommDragOver(event)" ondragleave="onCommDragLeave(event)" ondrop="onCommDrop(event, ${kArg})" ondragend="onCommDragEnd(event)"`;
+  const handleHtml = q ? "" : `<span class="drag-handle" title="Drag to reorder" onclick="event.stopPropagation();">⋮⋮</span>`;
+  return `<div class="comm-row${selCls}" data-comm-key="${esc(c.key)}"${dragAttrs} onclick="if (justDraggedComm) return; selectSingleComm(${idx}, ${kArg})">
+    ${handleHtml}
+    <input type="checkbox" ${checked} onclick="event.stopPropagation(); toggleCommKey(${kArg}, this.checked)" />
+    <span class="comm-row-label">${esc(c.key)}</span>
+    <span class="role-badge">${esc(c.role)} · ${c.unit_count}</span>
+  </div>`;
 }
 
 function renderCommPopoverList() {
   const listEl = document.getElementById("commPopoverList");
   const catalog = workspaceData?.catalog || [];
+  const byKey = new Map(catalog.map(c => [c.key, c]));
+  syncCommOrderFromCatalog();
   const q = (document.getElementById("commSearchInput")?.value || "").trim().toLowerCase();
-  const selSet = new Set(selectedComms || []);
-  const filtered = catalog.filter(c => !q || c.key.toLowerCase().includes(q) || c.role.toLowerCase().includes(q));
-  if (!filtered.length) {
+  const selList = (selectedComms || []).filter(k => byKey.has(k));
+  const selSet = new Set(selList);
+  const unselList = commOrder.filter(k => !selSet.has(k) && byKey.has(k));
+  const matchesQ = c => !q || c.key.toLowerCase().includes(q) || c.role.toLowerCase().includes(q);
+  const selFiltered = selList.map(k => byKey.get(k)).filter(matchesQ);
+  const unselFiltered = unselList.map(k => byKey.get(k)).filter(matchesQ);
+  if (!selFiltered.length && !unselFiltered.length) {
     listEl.innerHTML = `<div style="padding:8px; color:var(--muted);">No matching commentary keys.</div>`;
     return;
   }
-  listEl.innerHTML = filtered.map((c, idx) => {
-    const checked = selSet.has(c.key) ? "checked" : "";
-    return `<div class="comm-row" onclick="selectSingleComm(${idx}, ${jsArg(c.key)})">
-      <input type="checkbox" ${checked} onclick="event.stopPropagation(); toggleCommKey(${jsArg(c.key)}, this.checked)" />
-      <span class="comm-row-label">${esc(c.key)}</span>
-      <span class="role-badge">${esc(c.role)} · ${c.unit_count}</span>
-    </div>`;
-  }).join("");
+  const parts = selFiltered.map(c => _commRowHtml(c, true, q));
+  if (selFiltered.length && unselFiltered.length) {
+    parts.push(`<div class="comm-divider">Other available</div>`);
+  }
+  parts.push(...unselFiltered.map(c => _commRowHtml(c, false, q)));
+  listEl.innerHTML = parts.join("");
+}
+
+function reorderCommDrag(srcKey, dstKey, insertAfter = false) {
+  if (!srcKey || !dstKey || srcKey === dstKey) return;
+  syncCommOrderFromCatalog();
+  const curSel = [...(selectedComms || [])];
+  const srcSel = curSel.includes(srcKey);
+  const dstSel = curSel.includes(dstKey);
+
+  // Move inside selected list (and/or promote dragged unchecked item into selected list at drop position)
+  if (dstSel) {
+    const nextSel = curSel.filter(k => k !== srcKey);
+    const dstIdx = nextSel.indexOf(dstKey);
+    const insIdx = dstIdx >= 0 ? (insertAfter ? dstIdx + 1 : dstIdx) : nextSel.length;
+    nextSel.splice(insIdx, 0, srcKey);
+    selectedComms = nextSel;
+    persistCommSelection();
+  } else if (srcSel && !dstSel) {
+    // Dragging a selected item below divider onto unselected unchecks it cleanly and moves in commOrder
+    selectedComms = curSel.filter(k => k !== srcKey);
+    persistCommSelection();
+  }
+
+  const nextOrd = commOrder.filter(k => k !== srcKey);
+  const ordIdx = nextOrd.indexOf(dstKey);
+  if (ordIdx >= 0) {
+    nextOrd.splice(insertAfter ? ordIdx + 1 : ordIdx, 0, srcKey);
+    commOrder = nextOrd;
+    persistCommOrder();
+  }
+  updateCommPickerBtn();
+  renderCommPopoverList();
+  fetchWorkspace(currentPage);
+}
+
+function onCommDragStart(ev, key) {
+  draggedCommKey = key;
+  justDraggedComm = true;
+  if (ev.dataTransfer) {
+    ev.dataTransfer.effectAllowed = "move";
+    ev.dataTransfer.setData("text/plain", key);
+  }
+  ev.currentTarget?.classList.add("dragging");
+}
+
+function onCommDragOver(ev) {
+  if (!draggedCommKey) return;
+  ev.preventDefault();
+  if (ev.dataTransfer) ev.dataTransfer.dropEffect = "move";
+  const row = ev.currentTarget;
+  if (!row || row.dataset.commKey === draggedCommKey) return;
+  const rect = row.getBoundingClientRect ? row.getBoundingClientRect() : null;
+  const after = rect ? (ev.clientY - rect.top) > (rect.height / 2) : false;
+  row.classList.toggle("drag-over-bottom", after);
+  row.classList.toggle("drag-over-top", !after);
+}
+
+function onCommDragLeave(ev) {
+  ev.currentTarget?.classList.remove("drag-over-top", "drag-over-bottom");
+}
+
+function onCommDrop(ev, dstKey) {
+  ev.preventDefault();
+  ev.stopPropagation();
+  const row = ev.currentTarget;
+  const after = row?.classList.contains("drag-over-bottom") || false;
+  row?.classList.remove("drag-over-top", "drag-over-bottom");
+  const srcKey = draggedCommKey || (ev.dataTransfer ? ev.dataTransfer.getData("text/plain") : "");
+  draggedCommKey = null;
+  if (srcKey && dstKey && srcKey !== dstKey) {
+    reorderCommDrag(srcKey, dstKey, after);
+  }
+}
+
+function onCommDragEnd(ev) {
+  ev.currentTarget?.classList.remove("dragging");
+  document.querySelectorAll(".comm-row").forEach(el => el.classList.remove("drag-over-top", "drag-over-bottom", "dragging"));
+  draggedCommKey = null;
+  setTimeout(() => { justDraggedComm = false; }, 60);
 }
 
 function persistCommSelection() {
@@ -640,17 +868,17 @@ function selectSingleComm(_idx, key) {
 }
 
 function toggleCommKey(key, on) {
-  const cur = new Set(selectedComms || []);
-  if (on) cur.add(key); else cur.delete(key);
-  selectedComms = Array.from(cur);
+  const cur = [...(selectedComms || [])];
+  if (on) {
+    if (!cur.includes(key)) cur.push(key);
+  } else {
+    const rmIdx = cur.indexOf(key);
+    if (rmIdx >= 0) cur.splice(rmIdx, 1);
+  }
+  selectedComms = cur;
   persistCommSelection();
-  fetchWorkspace(1);
-}
-
-function removeCommKey(idx) {
-  if (!selectedComms) return;
-  selectedComms = selectedComms.filter((_, i) => i !== idx);
-  persistCommSelection();
+  updateCommPickerBtn();
+  renderCommPopoverList();
   fetchWorkspace(1);
 }
 
@@ -684,6 +912,65 @@ function closeCommPopover() {
   document.getElementById("commPopover")?.classList.remove("open");
 }
 
+function setEccTreeDirCollapsed(dirKey, isOpen) {
+  if (isOpen) delete _eccFileTreeCollapsed[dirKey];
+  else _eccFileTreeCollapsed[dirKey] = true;
+}
+
+function buildEccFileTreeData(entries) {
+  const parsed = (entries || []).map((f, pos) => {
+    const raw = String(f?.rel_path || f?.file_path || "");
+    const clean = raw.replace(/\\/g, "/");
+    const slashIdx = clean.lastIndexOf("/");
+    const dirPart = slashIdx >= 0 ? clean.slice(0, slashIdx) : "";
+    const dirs = dirPart ? dirPart.split("/").filter(Boolean) : [];
+    const name = slashIdx >= 0 ? clean.slice(slashIdx + 1) : clean;
+    return { f, pos, dirs, name: name || raw, hasLeadingSlash: clean.startsWith("/") };
+  });
+  let lcpDirs = [];
+  if (parsed.length) {
+    lcpDirs = parsed[0].dirs.slice();
+    for (let i = 1; i < parsed.length; i++) {
+      const d = parsed[i].dirs;
+      let k = 0;
+      while (k < lcpDirs.length && k < d.length && lcpDirs[k] === d[k]) k++;
+      lcpDirs = lcpDirs.slice(0, k);
+    }
+  }
+  const allLeadingSlash = parsed.length > 0 && parsed.every(p => p.hasLeadingSlash);
+  const rootLabel = lcpDirs.length ? `${allLeadingSlash ? "/" : ""}${lcpDirs.join("/")}/` : "";
+  const rootNode = { key: "__root__", name: rootLabel, children: new Map(), files: [] };
+
+  for (const item of parsed) {
+    let cur = rootNode;
+    const relDirs = item.dirs.slice(lcpDirs.length);
+    let prefix = "";
+    for (const seg of relDirs) {
+      prefix = prefix ? `${prefix}/${seg}` : seg;
+      if (!cur.children.has(seg)) {
+        cur.children.set(seg, { key: prefix, name: seg, children: new Map(), files: [] });
+      }
+      cur = cur.children.get(seg);
+    }
+    cur.files.push(item);
+  }
+
+  function compact(node, isRoot) {
+    for (const child of node.children.values()) compact(child, false);
+    if (!isRoot) {
+      while (node.files.length === 0 && node.children.size === 1) {
+        const only = Array.from(node.children.values())[0];
+        node.name = `${node.name}/${only.name}`;
+        node.key = only.key;
+        node.files = only.files;
+        node.children = only.children;
+      }
+    }
+  }
+  compact(rootNode, true);
+  return { rootNode, rootLabel };
+}
+
 function renderFilesSidebar() {
   const el = document.getElementById("filesList");
   const files = workspaceData?.file_summaries || [];
@@ -691,20 +978,59 @@ function renderFilesSidebar() {
     el.innerHTML = `<div style="color:var(--muted); padding:6px;">No Markdown files.</div>`;
     return;
   }
-  el.innerHTML = files.map(f => {
+  const { rootNode, rootLabel } = buildEccFileTreeData(files);
+
+  function countNode(node) {
+    let total = node.files.length;
+    let hasActive = node.files.some(({ f }) => Boolean(currentFileFilter && currentFileFilter === f.file_path));
+    for (const child of node.children.values()) {
+      const sub = countNode(child);
+      total += sub.total;
+      if (sub.hasActive) hasActive = true;
+    }
+    node._total = total;
+    node._hasActive = hasActive;
+    return { total, hasActive };
+  }
+  countNode(rootNode);
+
+  function renderLeaf({ f }) {
     const active = currentFileFilter && currentFileFilter === f.file_path ? " active" : "";
     const dirtyTag = f.dirty_units > 0
       ? `<span class="pill pill-amber">${f.dirty_units} dirty</span>`
       : (f.git_xy && f.git_xy !== "clean" ? `<span class="pill pill-amber">${esc(f.git_xy)}</span>` : "");
-    return `<div class="file-item${active}" onclick="selectFileFilter(${jsArg(f.file_path)})">
+    const shortLeaf = String(f.rel_path || f.file_path || "").split("/").pop();
+    return `<div class="file-item${active}" data-file-path="${esc(f.file_path)}" onclick="selectFileFilter(${jsArg(f.file_path)})">
       <div style="font-family:var(--dev); font-weight:600; font-size:15px;">${esc(f.file_title)}</div>
       <div class="item-meta">
         <span>${f.unit_count} unit(s)</span>
         ${dirtyTag}
       </div>
-      <div class="item-path">${esc(f.rel_path)}</div>
+      <div class="item-path" title="${esc(f.rel_path)}">${esc(shortLeaf)}</div>
     </div>`;
-  }).join("");
+  }
+
+  function renderChildren(node) {
+    const subHtml = Array.from(node.children.values()).map(child => renderDir(child, false)).join("");
+    const leafHtml = node.files.map(renderLeaf).join("");
+    return `${subHtml}${leafHtml}`;
+  }
+
+  function renderDir(node, isRoot) {
+    const collapsed = Boolean(_eccFileTreeCollapsed[node.key]);
+    const isOpen = node._hasActive || !collapsed;
+    const cls = isRoot ? "file-tree-dir file-tree-root" : "file-tree-dir";
+    const labelTxt = isRoot ? node.name : `${node.name}/`;
+    const toggleJs = `setEccTreeDirCollapsed(${jsArg(node.key)}, this.open)`;
+    return `<details class="${cls}" data-dir-key="${esc(node.key)}" ${isOpen ? "open" : ""} ontoggle="${toggleJs}">
+      <summary title="${esc(labelTxt)}"><span class="file-tree-caret">▸</span><span>📁 ${esc(labelTxt)}</span><span class="file-tree-count">${node._total}</span></summary>
+      <div class="file-tree-children">${renderChildren(node)}</div>
+    </details>`;
+  }
+
+  el.innerHTML = rootLabel ? renderDir(rootNode, true) : renderChildren(rootNode);
+  const activeLeaf = typeof el.querySelector === "function" ? el.querySelector(".file-item.active") : null;
+  if (activeLeaf && typeof activeLeaf.scrollIntoView === "function") activeLeaf.scrollIntoView({ block: "nearest" });
 }
 
 function renderAffectedSidebar() {
@@ -740,7 +1066,7 @@ function renderAffectedSidebar() {
       <div class="item-meta">
         ${sessBadge}
         ${gitBadge}
-        <a class="diff-link" href="${esc(a.local_diff_url)}" target="_blank" rel="noopener noreferrer" title="Launch local-diff-san on this file">local-diff-san ↗</a>
+        <a class="diff-link" href="${esc(a.local_diff_url)}" onclick="event.preventDefault(); event.stopPropagation(); launchLocalDiff({ paths: [${pJson}] });" title="Launch local-diff-san on this file in dedicated window">local-diff-san ↗</a>
         <a class="editor-link" href="#" onclick="event.preventDefault(); openInEditor('idea', ${pJson});">IDEA</a>
         <a class="editor-link" href="#" onclick="event.preventDefault(); openInEditor('vscode', ${pJson});">[V]</a>
       </div>
@@ -768,16 +1094,19 @@ function _renderBlockBoxHtml(b, idxLabel) {
   const bJson = jsArg(b.block_id);
   const diffUrl = "/api/open_local_diff?path=" + encodeURIComponent(b.source_file);
   const diffLinkHtml = isDirtyGit
-    ? `<a class="diff-link" href="${esc(diffUrl)}" target="_blank" rel="noopener noreferrer" title="Launch local-diff-san on ${esc(b.source_rel)}">Diff ↗</a>`
+    ? `<a class="diff-link" href="${esc(diffUrl)}" onclick="event.preventDefault(); event.stopPropagation(); launchLocalDiff({ paths: [${pJson}] });" title="Launch local-diff-san on ${esc(b.source_rel)} in dedicated window">Diff ↗</a>`
     : "";
-  const titleShow = (b.filter_key && b.filter_key !== b.block_title)
+  const hypheneBtnHtml = workspaceData?.has_hyphene
+    ? `<button type="button" class="small" onclick="hyphenateBlock(${bJson})" title="Run local hyphene on this block (Alt+H)"><u class="sc-key sc-alt">H</u>yphenate</button>`
+    : "";
+  const titleShow = (b.filter_key && b.filter_key !== b.block_title && !String(b.block_title || "").startsWith(b.filter_key))
     ? `${esc(b.filter_key)} <span style="font-size:12px; color:var(--muted); font-weight:400;">(${esc(b.block_title)})</span>`
     : esc(b.block_title);
   const notice = unitSaveNotices[b.block_id];
   const noticeHtml = notice && notice.affected_files?.length
-    ? `<span class="pill pill-green">Saved ✓ (${notice.affected_files.length} file${notice.affected_files.length > 1 ? "s" : ""}) <a class="diff-link" style="margin-left:4px;" href="${esc(notice.local_diff_url)}" target="_blank" rel="noopener noreferrer">local-diff-san ↗</a></span>`
+    ? `<span class="pill pill-green">Saved ✓ (${notice.affected_files.length} file${notice.affected_files.length > 1 ? "s" : ""}) <a class="diff-link" style="margin-left:4px;" href="${esc(notice.local_diff_url)}" onclick="event.preventDefault(); event.stopPropagation(); launchLocalDiff({ paths: ${jsArg(notice.affected_files)} });">local-diff-san ↗</a></span>`
     : "";
-  return `<div class="block-box${isUnsaved ? " unsaved" : ""}">
+  return `<div class="block-box${isUnsaved ? " unsaved" : ""}" data-block-id="${esc(b.block_id)}">
     <div class="block-head">
       <span class="block-title">${titleShow}</span>
       <span class="row" style="gap:4px;">
@@ -789,12 +1118,13 @@ function _renderBlockBoxHtml(b, idxLabel) {
       </span>
     </div>
     <div class="block-src" title="${esc(b.source_file)}">${esc(b.source_rel || b.source_file)}</div>
-    <textarea class="block-editor" data-block-id="${esc(b.block_id)}" oninput="onTextareaInput(${bJson}, this)"></textarea>
+    <textarea class="block-editor" data-block-id="${esc(b.block_id)}" onfocus="_eccLastActiveBlockId = ${bJson}" oninput="onTextareaInput(${bJson}, this)"></textarea>
     <div class="block-actions">
       <span class="row" style="gap:5px;">
         <button type="button" class="small green" onclick="saveOneBlock(${bJson})">Save <span class="kbd-hint">Ctrl+S</span></button>
+        ${hypheneBtnHtml}
         <button type="button" class="small" onclick="revertBlock(${bJson})">Revert</button>
-        <button type="button" class="small" onclick="lookupSelectedWord(${bJson})" title="Look up selected word in GoldenDict (Ctrl+G)">GD</button>
+        <button type="button" class="small" onclick="lookupSelectedWord(${bJson})" title="Look up selected word in GoldenDict (Alt+G)"><u class="sc-key sc-alt">G</u>D</button>
       </span>
       <span>${noticeHtml}</span>
     </div>
@@ -806,6 +1136,7 @@ function renderUnits() {
   const units = workspaceData?.units || [];
   if (!units.length) {
     wrap.innerHTML = `<div class="unit-card" style="padding:18px; color:var(--muted);">No matching units found for current filters.</div>`;
+    refreshDiffFindIfOpen();
     return;
   }
   const pageSize = Number(document.getElementById("pageSizeSel")?.value || "20") || units.length;
@@ -847,11 +1178,11 @@ function renderUnits() {
           <span style="font-size:11.5px; color:var(--muted);">${esc(u.display_rel)}</span>
           <a class="editor-link" href="#" onclick="event.stopPropagation(); event.preventDefault(); openInEditor('idea', ${dispJson});">IDEA</a>
           <a class="editor-link" href="#" onclick="event.stopPropagation(); event.preventDefault(); openInEditor('vscode', ${dispJson});">[V]</a>
-          ${unitDiffUrl ? `<a class="diff-link" href="${esc(unitDiffUrl)}" target="_blank" rel="noopener noreferrer" onclick="event.stopPropagation();">Unit Diff ↗</a>` : ""}
+          ${unitDiffUrl ? `<a class="diff-link" href="${esc(unitDiffUrl)}" onclick="event.stopPropagation(); event.preventDefault(); launchLocalDiff({ paths: ${jsArg(touchedFiles)} });">Unit Diff ↗</a>` : ""}
           <button type="button" class="small primary" onclick="event.stopPropagation(); saveUnit(${uJson});">Save Unit</button>
         </span>
       </div>
-      <div class="editor-cols">
+      <div class="editor-cols${layoutMode === "stacked" ? " stacked" : ""}">
         <div class="pane-col vp-col">${vpColHtml}</div>
         <div class="pane-col comm-col">${commColHtml}</div>
       </div>
@@ -869,6 +1200,7 @@ function renderUnits() {
       }
     }
   }
+  refreshDiffFindIfOpen();
 }
 
 function focusUnit(idx) {
@@ -1046,6 +1378,339 @@ async function refreshGit() {
   }
 }
 
+async function launchLocalDiff({ paths = [], scope = "all" } = {}) {
+  setStatus("Opening local-diff-san...", "pill-blue");
+  try {
+    const resp = await fetch("/api/launch_local_diff", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ paths: Array.isArray(paths) ? paths : [], scope, open_browser: true }),
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      setStatus(data.detail || "Failed to launch local-diff-san", "pill-red");
+      return;
+    }
+    setStatus("Opened in local-diff-san ✓", "pill-green");
+  } catch (_) {
+    setStatus("Failed to launch local-diff-san", "pill-red");
+  }
+}
+
+async function hyphenateBlock(blockId) {
+  const ta = document.querySelector(`textarea[data-block-id="${CSS.escape(blockId)}"]`);
+  const curBody = ta ? ta.value : (dirtyDrafts[blockId] ?? findBlockModel(blockId)?.body ?? "");
+  if (!blockId) return;
+  setStatus("Hyphenating...", "pill-blue");
+  const resp = await fetch("/api/hyphenate_block", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ block_id: blockId, body: curBody, clause_newlines: false }),
+  });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok) {
+    setStatus(data.detail || "Hyphenate failed", "pill-red");
+    return;
+  }
+  if (!data.changed) {
+    setStatus("Already hyphenated", "pill-green");
+    return;
+  }
+  if (ta) {
+    let appliedUndo = false;
+    try {
+      if (typeof ta.focus === "function") ta.focus({ preventScroll: true });
+      if (typeof ta.select === "function") ta.select();
+      if (typeof document.execCommand === "function") {
+        appliedUndo = Boolean(document.execCommand("insertText", false, data.body));
+      }
+    } catch (_) {
+      appliedUndo = false;
+    }
+    if (!appliedUndo) ta.value = data.body;
+    onTextareaInput(blockId, ta);
+  } else {
+    dirtyDrafts[blockId] = data.body;
+    updateUnsavedChrome();
+  }
+  setStatus("Hyphenated (unsaved)", "pill-amber");
+}
+
+function getActiveOrFocusedBlockId() {
+  const activeEl = typeof document !== "undefined" ? document.activeElement : null;
+  if (activeEl && activeEl.dataset && activeEl.dataset.blockId) {
+    return activeEl.dataset.blockId;
+  }
+  if (_eccLastActiveBlockId && findBlockModel(_eccLastActiveBlockId)) {
+    return _eccLastActiveBlockId;
+  }
+  const u = (workspaceData?.units || [])[focusedUnitIdx];
+  return u?.vp_block?.block_id || u?.selected_blocks?.[0]?.block_id || null;
+}
+
+// --- Devanagari conjunct (e.g. स्स -> स्|स) sub-grapheme cursor stepping in block textareas ---
+const _CONJ_BACK_RE = /([\u0915-\u0939\u0958-\u095F\u0978-\u097F]\u093C?\u094D[\u200C\u200D]?)([\u0915-\u0939\u0958-\u095F\u0978-\u097F]\u093C?(?:[\u093E-\u094C\u094E-\u094F\u0955-\u0957\u0962-\u0963\u0900-\u0903\u0951-\u0954\u1CD0-\u1CFF]+|\u094D[\u200C\u200D]?)?)$/;
+const _CONJ_FWD_RE = /^([\u0915-\u0939\u0958-\u095F\u0978-\u097F]\u093C?\u094D[\u200C\u200D]?)(?=[\u0915-\u0939\u0958-\u095F\u0978-\u097F])/;
+const _CONJ_VIRAMA_END_RE = /[\u0915-\u0939\u0958-\u095F\u0978-\u097F]\u093C?\u094D[\u200C\u200D]?$/;
+const _CONJ_SYL_TAIL_RE = /^[\u0915-\u0939\u0958-\u095F\u0978-\u097F]\u093C?(?:[\u093E-\u094C\u094E-\u094F\u0955-\u0957\u0962-\u0963\u0900-\u0903\u0951-\u0954\u1CD0-\u1CFF]+|\u094D[\u200C\u200D]?)?/;
+
+function computeDevanagariConjunctStep(text, pos, key) {
+  const s = String(text || "");
+  if (key === "ArrowLeft" && pos > 0) {
+    const m = _CONJ_BACK_RE.exec(s.slice(0, pos));
+    if (m) return pos - m[2].length;
+  } else if (key === "ArrowRight" && pos < s.length) {
+    const m = _CONJ_FWD_RE.exec(s.slice(pos));
+    if (m) return pos + m[1].length;
+    if (_CONJ_VIRAMA_END_RE.test(s.slice(0, pos))) {
+      const t = _CONJ_SYL_TAIL_RE.exec(s.slice(pos));
+      if (t) return pos + t[0].length;
+    }
+  }
+  return null;
+}
+
+function handleDevanagariConjunctKeydown(ev) {
+  if (!ev || ev.altKey || ev.ctrlKey || ev.metaKey) return false;
+  if (ev.key !== "ArrowLeft" && ev.key !== "ArrowRight") return false;
+  const tgt = ev.target;
+  if (!tgt || !tgt.classList || !tgt.classList.contains("block-editor")) return false;
+  const start = tgt.selectionStart ?? 0;
+  const end = tgt.selectionEnd ?? 0;
+  if (!ev.shiftKey && start !== end) return false;
+  const dir = tgt.selectionDirection || "forward";
+  const focusPos = (start === end) ? start : (dir === "backward" ? start : end);
+  const anchorPos = (start === end) ? start : (dir === "backward" ? end : start);
+  const nextPos = computeDevanagariConjunctStep(tgt.value || "", focusPos, ev.key);
+  if (nextPos === null || typeof tgt.setSelectionRange !== "function") return false;
+  if (typeof ev.preventDefault === "function") ev.preventDefault();
+  if (ev.shiftKey) {
+    if (nextPos >= anchorPos) tgt.setSelectionRange(anchorPos, nextPos, "forward");
+    else tgt.setSelectionRange(nextPos, anchorPos, "backward");
+  } else {
+    tgt.setSelectionRange(nextPos, nextPos);
+  }
+  return true;
+}
+
+// --- Codepoint-exact Find Bar (Ctrl+F, Ctrl+G, Esc) across unit headings and block textareas ---
+function _foldAsciiForFind(s) {
+  return String(s || "").replace(/[A-Z]/g, ch => ch.toLowerCase());
+}
+
+function _clearEccFindUi() {
+  if (typeof CSS !== "undefined" && CSS.highlights) {
+    CSS.highlights.delete("diff-find");
+    CSS.highlights.delete("diff-find-current");
+  }
+  if (typeof document !== "undefined" && typeof document.querySelectorAll === "function") {
+    document.querySelectorAll(".find-cur").forEach(el => el.classList?.remove("find-cur"));
+  }
+}
+
+function collectEccFindMatches(rawQuery) {
+  const query = _foldAsciiForFind(rawQuery);
+  const root = typeof document !== "undefined" ? document.getElementById("unitsContainer") : null;
+  if (!root || !query) return [];
+  const cards = typeof root.querySelectorAll === "function" ? Array.from(root.querySelectorAll(".unit-card")) : [];
+  const hits = [];
+  for (const card of cards) {
+    if (typeof document.createTreeWalker === "function" && typeof NodeFilter !== "undefined") {
+      const walker = document.createTreeWalker(card, NodeFilter.SHOW_TEXT);
+      let node;
+      while ((node = walker.nextNode())) {
+        if (!node.nodeValue) continue;
+        const par = node.parentElement;
+        if (!par || (par.closest && par.closest("button, a.diff-link, a.editor-link, textarea, script, style"))) continue;
+        const folded = _foldAsciiForFind(node.nodeValue);
+        let pos = 0;
+        while ((pos = folded.indexOf(query, pos)) >= 0) {
+          const endPos = pos + query.length;
+          if (typeof document.createRange === "function") {
+            const r = document.createRange();
+            r.setStart(node, pos);
+            r.setEnd(node, endPos);
+            hits.push({ kind: "text", range: r, unitCard: card, blockBox: par.closest?.(".block-box") || null });
+          }
+          pos = Math.max(pos + 1, endPos);
+        }
+      }
+    }
+    const tas = typeof card.querySelectorAll === "function" ? Array.from(card.querySelectorAll("textarea.block-editor")) : [];
+    for (const ta of tas) {
+      const folded = _foldAsciiForFind(ta.value || "");
+      let pos = 0;
+      while ((pos = folded.indexOf(query, pos)) >= 0) {
+        const endPos = pos + query.length;
+        hits.push({
+          kind: "textarea",
+          ta,
+          start: pos,
+          end: endPos,
+          unitCard: card,
+          blockBox: ta.closest ? ta.closest(".block-box") : null,
+          blockId: ta.dataset?.blockId || "",
+        });
+        pos = Math.max(pos + 1, endPos);
+      }
+    }
+  }
+  return hits;
+}
+
+function _applyEccFindUi(scrollToActive = true) {
+  _clearEccFindUi();
+  const countEl = typeof document !== "undefined" ? document.getElementById("diffFindCount") : null;
+  if (!_diffFindMatches.length) {
+    if (countEl) countEl.textContent = _diffFindQuery ? "0 / 0" : "";
+    return;
+  }
+  if (_diffFindIdx < 0 || _diffFindIdx >= _diffFindMatches.length) _diffFindIdx = 0;
+  const active = _diffFindMatches[_diffFindIdx];
+  const textRanges = _diffFindMatches.filter(m => m.kind === "text" && m.range).map(m => m.range);
+  if (typeof Highlight !== "undefined" && typeof CSS !== "undefined" && CSS.highlights && textRanges.length) {
+    CSS.highlights.set("diff-find", new Highlight(...textRanges));
+    if (active.kind === "text" && active.range) {
+      CSS.highlights.set("diff-find-current", new Highlight(active.range));
+    }
+  }
+  if (active.unitCard?.classList) active.unitCard.classList.add("find-cur");
+  if (active.blockBox?.classList) active.blockBox.classList.add("find-cur");
+  if (active.kind === "textarea" && active.ta && typeof active.ta.setSelectionRange === "function") {
+    try { active.ta.setSelectionRange(active.start, active.end); } catch (_) {}
+  }
+  if (countEl) countEl.textContent = `${_diffFindIdx + 1} / ${_diffFindMatches.length}`;
+  if (scrollToActive) {
+    const tgt = active.blockBox || active.ta || active.unitCard;
+    if (tgt && typeof tgt.scrollIntoView === "function") tgt.scrollIntoView({ block: "center" });
+    if (active.unitCard?.dataset?.unitIdx != null) {
+      focusUnit(Number(active.unitCard.dataset.unitIdx));
+    }
+  }
+}
+
+function runDiffFind(queryStr = null, { preserveIndex = false, scrollToActive = true } = {}) {
+  const inp = typeof document !== "undefined" ? document.getElementById("diffFindInput") : null;
+  const q = queryStr !== null ? String(queryStr) : String(inp ? inp.value : _diffFindQuery);
+  _diffFindQuery = q;
+  _diffFindMatches = q ? collectEccFindMatches(q) : [];
+  if (!_diffFindMatches.length) _diffFindIdx = -1;
+  else if (!preserveIndex || _diffFindIdx < 0 || _diffFindIdx >= _diffFindMatches.length) _diffFindIdx = 0;
+  _applyEccFindUi(scrollToActive);
+  return _diffFindMatches.length;
+}
+
+function stepDiffFind(delta = 1) {
+  if (!_diffFindMatches.length) {
+    runDiffFind(null, { preserveIndex: false, scrollToActive: true });
+    return;
+  }
+  const n = _diffFindMatches.length;
+  _diffFindIdx = ((_diffFindIdx + delta) % n + n) % n;
+  _applyEccFindUi(true);
+}
+
+function isDiffFindBarOpen() {
+  const inp = typeof document !== "undefined" ? document.getElementById("diffFindInput") : null;
+  const activeEl = typeof document !== "undefined" ? document.activeElement : null;
+  return Boolean(_diffFindQuery || (inp && inp.value) || _diffFindMatches.length || (inp && activeEl === inp));
+}
+
+function openDiffFindBar(initialText = null) {
+  const inp = typeof document !== "undefined" ? document.getElementById("diffFindInput") : null;
+  if (!inp) return null;
+  if (initialText !== null) {
+    inp.value = initialText;
+  } else if (!inp.value && typeof window !== "undefined" && typeof window.getSelection === "function") {
+    const activeTa = (document.activeElement && document.activeElement.tagName === "TEXTAREA") ? document.activeElement : null;
+    const taSel = activeTa && (activeTa.selectionEnd > activeTa.selectionStart)
+      ? activeTa.value.slice(activeTa.selectionStart, activeTa.selectionEnd).trim()
+      : "";
+    const sel = taSel || String(window.getSelection().toString() || "").trim();
+    if (sel && !sel.includes("\n") && sel.length <= 64) inp.value = sel;
+  }
+  if (typeof inp.focus === "function") inp.focus();
+  if (typeof inp.select === "function") inp.select();
+  if (inp.value) runDiffFind(inp.value, { preserveIndex: false, scrollToActive: true });
+  return inp;
+}
+
+function closeDiffFindBar() {
+  const inp = typeof document !== "undefined" ? document.getElementById("diffFindInput") : null;
+  if (inp) {
+    inp.value = "";
+    if (typeof inp.blur === "function") inp.blur();
+  }
+  _diffFindQuery = "";
+  _diffFindMatches = [];
+  _diffFindIdx = -1;
+  _clearEccFindUi();
+  const countEl = typeof document !== "undefined" ? document.getElementById("diffFindCount") : null;
+  if (countEl) countEl.textContent = "";
+}
+
+function refreshDiffFindIfOpen() {
+  if (_diffFindQuery) {
+    runDiffFind(_diffFindQuery, { preserveIndex: true, scrollToActive: false });
+  }
+}
+
+// --- Help pane, modifier hints, and shared navigation shortcuts ---
+function isHelpPaneOpen() {
+  const pane = typeof document !== "undefined" ? document.getElementById("helpPane") : null;
+  return Boolean(pane && pane.style && pane.style.display && pane.style.display !== "none");
+}
+
+function closeHelpPane() {
+  const pane = typeof document !== "undefined" ? document.getElementById("helpPane") : null;
+  if (pane && pane.style) pane.style.display = "none";
+  const btn = typeof document !== "undefined" ? document.getElementById("helpBtn") : null;
+  if (btn && btn.classList) btn.classList.remove("active");
+}
+
+function toggleHelpPane() {
+  const pane = typeof document !== "undefined" ? document.getElementById("helpPane") : null;
+  if (!pane || !pane.style) return;
+  const next = !isHelpPaneOpen();
+  pane.style.display = next ? "flex" : "none";
+  const btn = document.getElementById("helpBtn");
+  if (btn && btn.classList) btn.classList.toggle("active", next);
+}
+
+function _syncEccModifierClasses(ev) {
+  if (typeof document === "undefined" || !document.body || !document.body.classList) return;
+  const altDown = Boolean(ev && (ev.altKey || (ev.type === "keydown" && ev.key === "Alt")));
+  const ctrlDown = Boolean(ev && (ev.ctrlKey || (ev.type === "keydown" && ev.key === "Control")));
+  document.body.classList.toggle("mod-alt-down", ev?.type === "keyup" && ev?.key === "Alt" ? false : altDown);
+  document.body.classList.toggle("mod-ctrl-down", ev?.type === "keyup" && ev?.key === "Control" ? false : ctrlDown);
+}
+
+function stepSidebarFile(delta) {
+  const files = workspaceData?.file_summaries || [];
+  if (!files.length) return false;
+  const curIdx = currentFileFilter ? files.findIndex(f => f.file_path === currentFileFilter) : -1;
+  let nextIdx;
+  if (curIdx < 0) nextIdx = delta >= 0 ? 0 : files.length - 1;
+  else nextIdx = Math.max(0, Math.min(files.length - 1, curIdx + delta));
+  const nxt = files[nextIdx];
+  if (!nxt) return false;
+  if (nxt.file_path === currentFileFilter) {
+    setStatus(delta > 0 ? `At last file (${files.length} / ${files.length})` : `At first file (1 / ${files.length})`, "pill-amber");
+    return true;
+  }
+  selectFileFilter(nxt.file_path);
+  return true;
+}
+
+function _eccScrollPage(delta) {
+  const sc = typeof document !== "undefined" ? document.getElementById("unitsContainer") : null;
+  if (!sc) return false;
+  const step = Math.max(220, Math.round((sc.clientHeight || 600) * 0.85));
+  if (typeof sc.scrollBy === "function") sc.scrollBy({ top: delta * step, behavior: "auto" });
+  else sc.scrollTop = (sc.scrollTop || 0) + delta * step;
+  return true;
+}
+
 async function openInEditor(kind, path) {
   const route = kind === "vscode" ? "/api/open_in_vscode" : "/api/open_in_idea";
   const resp = await fetch(route, {
@@ -1141,45 +1806,160 @@ function setupTargetAutocomplete() {
 
 document.addEventListener("click", () => closeCommPopover());
 
+if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+  window.addEventListener("keydown", ev => {
+    _syncEccModifierClasses(ev);
+    if (handleDevanagariConjunctKeydown(ev)) return;
+    if (ev.ctrlKey && !ev.altKey && !ev.metaKey && !ev.shiftKey && (ev.key === "PageDown" || ev.code === "PageDown" || ev.key === "PageUp" || ev.code === "PageUp")) {
+      ev.__eccSidebarHandled = true;
+      ev.preventDefault();
+      ev.stopPropagation();
+      stepSidebarFile((ev.key === "PageDown" || ev.code === "PageDown") ? 1 : -1);
+      return;
+    }
+    const tgt = ev.target;
+    const tag = (tgt?.tagName || "").toUpperCase();
+    const isTextCtrl = tag === "TEXTAREA" || tag === "SELECT" || (tag === "INPUT" && tgt.type !== "checkbox" && tgt.type !== "radio" && tgt.type !== "button");
+    if (ev.shiftKey && !ev.ctrlKey && !ev.altKey && !ev.metaKey && !isTextCtrl && (ev.key === "PageDown" || ev.code === "PageDown" || ev.key === "PageUp" || ev.code === "PageUp")) {
+      ev.__eccPageHandled = true;
+      ev.preventDefault();
+      ev.stopPropagation();
+      changePage((ev.key === "PageDown" || ev.code === "PageDown") ? 1 : -1);
+    }
+  }, true);
+  window.addEventListener("keyup", _syncEccModifierClasses, true);
+  window.addEventListener("blur", () => document.body?.classList?.remove("mod-alt-down", "mod-ctrl-down"));
+}
+
 document.addEventListener("keydown", ev => {
+  _syncEccModifierClasses(ev);
   const key = (ev.key || "").toLowerCase();
-  if ((ev.ctrlKey || ev.metaKey) && ev.shiftKey && key === "s") {
+  const code = ev.code || "";
+  if ((ev.ctrlKey || ev.metaKey) && !ev.altKey && !ev.shiftKey && (key === "f" || code === "KeyF")) {
+    ev.preventDefault();
+    openDiffFindBar();
+    return;
+  }
+  if ((ev.ctrlKey || ev.metaKey) && !ev.altKey && (key === "g" || code === "KeyG")) {
+    ev.preventDefault();
+    if (!isDiffFindBarOpen()) openDiffFindBar();
+    else stepDiffFind(ev.shiftKey ? -1 : 1);
+    return;
+  }
+  if (!ev.__eccSidebarHandled && ev.ctrlKey && !ev.altKey && !ev.metaKey && !ev.shiftKey && (ev.key === "PageDown" || ev.key === "PageUp")) {
+    ev.preventDefault();
+    stepSidebarFile(ev.key === "PageDown" ? 1 : -1);
+    return;
+  }
+  if ((ev.ctrlKey || ev.metaKey) && ev.shiftKey && (key === "s" || code === "KeyS")) {
     ev.preventDefault();
     saveAllDirty();
     return;
   }
-  if ((ev.ctrlKey || ev.metaKey) && !ev.shiftKey && key === "s") {
-    ev.preventDefault();
+  if ((ev.ctrlKey || ev.metaKey) && !ev.shiftKey && ((key === "s" || code === "KeyS") || (key === "enter" || code === "Enter"))) {
     const activeEl = document.activeElement;
-    if (activeEl && activeEl.matches("textarea[data-block-id]")) {
-      saveOneBlock(activeEl.dataset.blockId);
+    if ((key === "enter" || code === "Enter") && (!activeEl || !activeEl.matches?.("textarea[data-block-id]"))) {
+      // Ctrl+Enter saves when inside a block textarea
     } else {
-      const units = workspaceData?.units || [];
-      if (units[focusedUnitIdx]) saveUnit(units[focusedUnitIdx].unit_id);
+      ev.preventDefault();
+      if (activeEl && activeEl.matches?.("textarea[data-block-id]")) {
+        saveOneBlock(activeEl.dataset.blockId);
+      } else {
+        const units = workspaceData?.units || [];
+        if (units[focusedUnitIdx]) saveUnit(units[focusedUnitIdx].unit_id);
+      }
+      return;
     }
-    return;
   }
-  if ((ev.ctrlKey || ev.metaKey) && !ev.shiftKey && key === "r") {
+  if ((ev.ctrlKey || ev.metaKey) && !ev.shiftKey && (key === "r" || code === "KeyR")) {
     ev.preventDefault();
     rescanTarget();
     return;
   }
-  if ((ev.ctrlKey || ev.metaKey) && !ev.shiftKey && key === "g") {
-    const activeEl = document.activeElement;
-    if (activeEl && activeEl.matches("textarea[data-block-id]")) {
+  if (ev.altKey && !ev.ctrlKey && !ev.metaKey && !ev.shiftKey) {
+    if (key === "h" || code === "KeyH") {
+      if (workspaceData?.has_hyphene) {
+        const bid = getActiveOrFocusedBlockId();
+        if (bid) {
+          ev.preventDefault();
+          hyphenateBlock(bid);
+          return;
+        }
+      }
+    } else if (key === "g" || code === "KeyG") {
+      const bid = getActiveOrFocusedBlockId();
+      if (bid) {
+        ev.preventDefault();
+        lookupSelectedWord(bid);
+        return;
+      }
+    } else if (key === "b" || code === "KeyB") {
       ev.preventDefault();
-      lookupSelectedWord(activeEl.dataset.blockId);
+      browseTarget();
+      return;
+    } else if (key === "w" || code === "KeyW") {
+      ev.preventDefault();
+      const sel = document.getElementById("layoutSel");
+      if (sel) {
+        sel.value = sel.value === "stacked" ? "side" : "stacked";
+        onLayoutChange();
+      }
+      return;
+    } else if (key === "d" || code === "KeyD") {
+      ev.preventDefault();
+      launchLocalDiff({ scope: "all" });
+      return;
     }
-    return;
+  }
+  if (ev.key === "Escape") {
+    if (document.getElementById("commPopover")?.classList?.contains("open")) {
+      ev.preventDefault();
+      closeCommPopover();
+      return;
+    }
+    if (isDiffFindBarOpen()) {
+      ev.preventDefault();
+      closeDiffFindBar();
+      return;
+    }
+    if (isHelpPaneOpen()) {
+      ev.preventDefault();
+      closeHelpPane();
+      return;
+    }
+    const active = document.activeElement;
+    const mp = document.getElementById("mainPane");
+    if (active && active !== document.body && active !== mp && typeof active.blur === "function") {
+      ev.preventDefault();
+      active.blur();
+      if (mp && typeof mp.focus === "function") mp.focus({ preventScroll: true });
+      return;
+    }
   }
   const tag = (document.activeElement?.tagName || "").toLowerCase();
-  if (tag === "textarea" || tag === "input" || tag === "select") return;
+  const activeType = document.activeElement?.type || "";
+  const isTextCtrl = tag === "textarea" || tag === "select" || (tag === "input" && activeType !== "checkbox" && activeType !== "radio" && activeType !== "button");
+  if (isTextCtrl) return;
+  if (ev.key === "?" && !ev.ctrlKey && !ev.altKey && !ev.metaKey) {
+    ev.preventDefault();
+    toggleHelpPane();
+    return;
+  }
+  if (!ev.__eccPageHandled && ev.shiftKey && !ev.ctrlKey && !ev.altKey && !ev.metaKey && (ev.key === "PageDown" || ev.key === "PageUp")) {
+    ev.preventDefault();
+    changePage(ev.key === "PageDown" ? 1 : -1);
+    return;
+  }
+  if (!ev.shiftKey && !ev.ctrlKey && !ev.altKey && !ev.metaKey && (ev.key === "PageDown" || ev.key === "PageUp")) {
+    if (_eccScrollPage(ev.key === "PageDown" ? 1 : -1)) ev.preventDefault();
+    return;
+  }
   const units = workspaceData?.units || [];
-  if (key === "j" && units.length) {
+  if ((key === "j" || ev.key === "ArrowDown") && units.length) {
     ev.preventDefault();
     focusUnit(Math.min(units.length - 1, focusedUnitIdx + 1));
     document.querySelector(`.unit-card[data-unit-idx="${focusedUnitIdx}"]`)?.scrollIntoView({ block: "nearest" });
-  } else if (key === "k" && units.length) {
+  } else if ((key === "k" || ev.key === "ArrowUp") && units.length) {
     ev.preventDefault();
     focusUnit(Math.max(0, focusedUnitIdx - 1));
     document.querySelector(`.unit-card[data-unit-idx="${focusedUnitIdx}"]`)?.scrollIntoView({ block: "nearest" });
@@ -1211,6 +1991,7 @@ function resolveInitialComms(meta) {
 
 async function bootstrap() {
   applySavedFont();
+  applySavedLayout();
   setupTargetAutocomplete();
   const mResp = await fetch("/api/meta");
   const meta = mResp.ok ? await mResp.json() : {};

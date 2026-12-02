@@ -198,10 +198,11 @@ def test_included_static_blocks_prefill_sync_and_local_diff_links(tmp_path: Path
   assert len(ws["units"]) == 1
   u = ws["units"][0]
   assert u["vp_block"]["source_file"] == os.path.normpath(vp_f)
+  # Selected blocks must follow the caller's exact selected commentary order
   assert [b["filter_key"] for b in u["selected_blocks"]] == [
     "शङ्करः › रामरायः",
-    "श्रीधर-स्वामी",
     "English › आदिदेवानन्दः",
+    "श्रीधर-स्वामी",
   ]
   # Distinct Adi-devananda keys under Ramanuja vs English + शङ्करः - मूलम् treated as commentary (not mula)
   cat_map = {c["key"]: c["role"] for c in ws["catalog"]}
@@ -211,8 +212,8 @@ def test_included_static_blocks_prefill_sync_and_local_diff_links(tmp_path: Path
   assert cat_map["मूलम् - प्रसिद्धम्"] == "mula"
 
   # Batch save VP (bare static) + Ramaraya (static_details) + Sridhara (bare static) -> syncs host_f!
-  ramaraya_blk = u["selected_blocks"][0]
-  sridhara_blk = u["selected_blocks"][1]
+  ramaraya_blk = next(b for b in u["selected_blocks"] if b["filter_key"] == "शङ्करः › रामरायः")
+  sridhara_blk = next(b for b in u["selected_blocks"] if b["filter_key"] == "श्रीधर-स्वामी")
   batch_resp = client.post(
     "/api/save_blocks",
     json={
@@ -299,6 +300,22 @@ def test_ensure_local_diff_running_reuse_and_spawn(monkeypatch: pytest.MonkeyPat
       assert url == f"http://127.0.0.1:{httpd.server_address[1]}/"
       assert captured_posts and captured_posts[0]["mode"] == "git_head"
       assert captured_posts[0]["paths"] == [os.path.normpath(f1), os.path.normpath(f2)]
+
+      # Test open_browser=True on already-running server focuses/launches dedicated window rather than passing open_browser_if_idle=True
+      focused_urls: list[str] = []
+      url_focus = server.ensure_local_diff_running(
+        [str(f1)],
+        open_browser=True,
+        default_port=httpd.server_address[1],
+        focus_browser_fn=lambda u: focused_urls.append(u),
+      )
+      assert url_focus == url
+      import time as _t
+      deadline_f = _t.monotonic() + 2.0
+      while not focused_urls and _t.monotonic() < deadline_f:
+        _t.sleep(0.02)
+      assert focused_urls == [url]
+      assert captured_posts[-1]["open_browser_if_idle"] is False
 
       # Test spawn fallback passes --head when no server is running
       spawned: list[list[str]] = []
@@ -403,45 +420,103 @@ def test_cli_main_suggest_and_html_js_syntax(monkeypatch: pytest.MonkeyPatch, tm
 
   html = server.load_html_template()
   assert "edit-core-comm" in html and "/api/open_local_diff" in html and "</textarea>" in html
+  assert ".unit-card {\n    flex: 0 0 auto;" in html
+  assert 'id="commChips"' not in html and 'id="layoutSel"' in html and ".editor-cols.stacked" in html
+  assert 'id="diffFindBar"' in html and 'id="helpPane"' in html
+  assert 'target="_blank"' not in html.split("<div id=\"helpPane\"", 1)[0]
 
   node_bin = shutil.which("node")
   if node_bin:
     script_start = html.rindex("<script>") + len("<script>")
     script_end = html.rindex("</script>")
     js_code = html[script_start:script_end]
-    # Run lightweight Node harness verifying syntax, rendering with local-diff-san links, and save flow
+    # Run lightweight Node harness verifying syntax, stacked default, tree files, Ctrl+F, hyphene, conjunct cursor, and dedicated local-diff-san launch
     harness = (
       "const elems = {};\n"
-      "function makeEl(id) { return elems[id] || (elems[id] = { id, value: '', innerHTML: '', textContent: '', checked: false, style: {}, className: '', disabled: false, classList: { _s: new Set(), add(c){this._s.add(c);}, remove(c){this._s.delete(c);}, toggle(c,on){on===undefined?(this._s.has(c)?this._s.delete(c):this._s.add(c)):(on?this._s.add(c):this._s.delete(c));}, contains(c){return this._s.has(c);} }, addEventListener(){}, querySelectorAll(){ return []; }, querySelector(){ return null; }, focus(){}, scrollIntoView(){} }); }\n"
-      "globalThis.document = { documentElement: { style: { setProperty(){} } }, getElementById: id => makeEl(id), querySelectorAll: () => [], querySelector: () => null, addEventListener(){}, activeElement: null };\n"
-      "globalThis.window = { addEventListener(){} };\n"
+      "const docListeners = {};\n"
+      "const winListeners = {};\n"
+      "function makeEl(id) { return elems[id] || (elems[id] = { id, value: '', innerHTML: '', textContent: '', title: '', checked: false, style: {}, className: '', disabled: false, classList: { _s: new Set(), add(c){this._s.add(c);}, remove(c){this._s.delete(c);}, toggle(c,on){on===undefined?(this._s.has(c)?this._s.delete(c):this._s.add(c)):(on?this._s.add(c):this._s.delete(c));}, contains(c){return this._s.has(c);} }, addEventListener(){}, querySelectorAll(){ return []; }, querySelector(){ return null; }, focus(){}, select(){}, scrollIntoView(){}, blur(){}, scrollBy(){} }); }\n"
+      "globalThis.document = { body: makeEl('body'), documentElement: { style: { setProperty(){} } }, getElementById: id => makeEl(id), querySelectorAll: () => [], querySelector: () => null, addEventListener(e, fn){ docListeners[e] = fn; }, activeElement: null };\n"
+      "globalThis.window = { addEventListener(e, fn){ winListeners[e] = fn; }, getSelection: () => ({ toString: () => '' }) };\n"
       "globalThis.CSS = { escape: s => s };\n"
       "globalThis.localStorage = { _d: {}, getItem(k){return this._d[k] ?? null;}, setItem(k,v){this._d[k]=v;}, removeItem(k){delete this._d[k];} };\n"
       "globalThis.getComputedStyle = () => ({ getPropertyValue: () => '23px' });\n"
       "const fetchCalls = [];\n"
       "const sampleWs = {\n"
-      "  target_path: '/tmp/01.md', total_units: 1, filtered_total: 1, page: 1, total_pages: 1,\n"
-      "  catalog: [{ key: 'शङ्करः › आनन्दगिरिः', role: 'commentary', unit_count: 1 }],\n"
-      "  selected_commentaries: ['शङ्करः › आनन्दगिरिः'],\n"
-      "  file_summaries: [{ file_path: '/tmp/01.md', rel_path: 'r/01.md', file_title: '01', unit_count: 1, dirty_units: 1, git_xy: ' M' }],\n"
+      "  target_path: '/tmp/01.md', total_units: 1, filtered_total: 1, page: 1, total_pages: 1, has_hyphene: true,\n"
+      "  catalog: [{ key: 'शङ्करः › आनन्दगिरिः', role: 'commentary', unit_count: 1 }, { key: 'English › गम्भीरानन्दः', role: 'commentary', unit_count: 1 }],\n"
+      "  selected_commentaries: ['शङ्करः › आनन्दगिरिः', 'English › गम्भीरानन्दः'],\n"
+      "  file_summaries: [\n"
+      "    { file_path: '/tmp/sub/01.md', rel_path: 'r/sub/01.md', file_title: '01', unit_count: 1, dirty_units: 1, git_xy: ' M' },\n"
+      "    { file_path: '/tmp/sub/02.md', rel_path: 'r/sub/02.md', file_title: '02', unit_count: 1, dirty_units: 0, git_xy: 'clean' },\n"
+      "  ],\n"
       "  affected_files: [{ file_path: '/tmp/s.md', rel_path: 'r/s.md', git_xy: ' M', edited_in_session: true, synced_in_session: false, local_diff_url: '/api/open_local_diff?path=%2Ftmp%2Fs.md' }],\n"
       "  all_affected_local_diff_url: '/api/open_local_diff?scope=all',\n"
       "  units: [{\n"
-      "    unit_id: 'u1', display_file: '/tmp/01.md', display_rel: 'r/01.md', file_title: '01', section_heading: '## 1.1', unit_idx: 0,\n"
-      "    vp_block: { block_id: 'vp1', filter_key: 'विश्वास-प्रस्तुतिः', block_title: 'विश्वास-प्रस्तुतिः', source_file: '/tmp/vp.md', source_rel: 'r/vp.md', source_git_xy: ' M', body: 'धर्मक्षेत्रे', orig_sha1: 'a', host_files: ['/tmp/01.md'] },\n"
-      "    selected_blocks: [{ block_id: 'c1', filter_key: 'शङ्करः › आनन्दगिरिः', block_title: 'आनन्दगिरिः', source_file: '/tmp/s.md', source_rel: 'r/s.md', source_git_xy: ' M', body: 'टीका', orig_sha1: 'b', host_files: ['/tmp/01.md'] }],\n"
+      "    unit_id: 'u1', display_file: '/tmp/sub/01.md', display_rel: 'r/sub/01.md', file_title: '01', section_heading: '## 1.1', unit_idx: 0,\n"
+      "    vp_block: { block_id: 'vp1', filter_key: 'विश्वास-प्रस्तुतिः', block_title: 'विश्वास-प्रस्तुतिः', source_file: '/tmp/vp.md', source_rel: 'r/vp.md', source_git_xy: ' M', body: 'धर्मक्षेत्रे', orig_sha1: 'a', host_files: ['/tmp/sub/01.md'] },\n"
+      "    selected_blocks: [{ block_id: 'c1', filter_key: 'शङ्करः › आनन्दगिरिः', block_title: 'आनन्दगिरिः', source_file: '/tmp/s.md', source_rel: 'r/s.md', source_git_xy: ' M', body: 'तस्माद्भवति', orig_sha1: 'b', host_files: ['/tmp/sub/01.md'] }],\n"
       "  }],\n"
       "};\n"
       "globalThis.fetch = async (url, opts) => {\n"
       "  fetchCalls.push({ url, opts });\n"
-      "  if (url === '/api/meta') return { ok: true, json: async () => ({ target_path: '/tmp/01.md', has_comm_override: false, selected_commentaries: ['शङ्करः › आनन्दगिरिः'] }) };\n"
+      "  if (url === '/api/meta') return { ok: true, json: async () => ({ target_path: '/tmp/01.md', has_comm_override: false, has_hyphene: true, selected_commentaries: ['शङ्करः › आनन्दगिरिः', 'English › गम्भीरानन्दः'] }) };\n"
       "  if (url.startsWith('/api/workspace')) return { ok: true, json: async () => sampleWs };\n"
       "  if (url === '/api/save_block') return { ok: true, json: async () => ({ ok: true, saved: true, source_file: '/tmp/vp.md', affected_files: ['/tmp/vp.md'], local_diff_url: '/api/open_local_diff?path=%2Ftmp%2Fvp.md', orig_sha1: 'x', body: 'new' }) };\n"
+      "  if (url === '/api/hyphenate_block') return { ok: true, json: async () => ({ ok: true, block_id: 'c1', body: 'तस्माद् भवति', changed: true }) };\n"
+      "  if (url === '/api/launch_local_diff') return { ok: true, json: async () => ({ ok: true, url: 'http://127.0.0.1:8772/' }) };\n"
       "  return { ok: true, json: async () => ({}) };\n"
       "};\n"
       + js_code.replace("\nbootstrap();\n", "\n")
       + "\n(async () => {\n"
       + "  await bootstrap();\n"
+      + "  if (!elems.unitsContainer.innerHTML.includes('class=\"editor-cols stacked\"')) throw new Error('Expected stacked layout by default');\n"
+      + "  if (!elems.filesList.innerHTML.includes('<details class=\"file-tree-dir file-tree-root\"') || !elems.filesList.innerHTML.includes('r/sub/')) {\n"
+      + "    throw new Error('Files sidebar did not render collapsible tree: ' + elems.filesList.innerHTML);\n"
+      + "  }\n"
+      + "  if (!elems.unitsContainer.innerHTML.includes('hyphenateBlock(')) throw new Error('Expected Hyphenate button when has_hyphene=true');\n"
+      + "  if (elems.unitsContainer.innerHTML.includes('target=\"_blank\"') || elems.affectedList.innerHTML.includes('target=\"_blank\"')) {\n"
+      + "    throw new Error('local-diff-san links should use launchLocalDiff dedicated container instead of target=_blank');\n"
+      + "  }\n"
+      + "  await launchLocalDiff({ paths: ['/tmp/vp.md'] });\n"
+      + "  const ldCall = fetchCalls.find(c => c.url === '/api/launch_local_diff');\n"
+      + "  if (!ldCall || !ldCall.opts.body.includes('\"open_browser\":true')) throw new Error('launchLocalDiff did not pass open_browser:true');\n"
+      + "  await hyphenateBlock('c1');\n"
+      + "  if (dirtyDrafts['c1'] !== 'तस्माद् भवति') throw new Error('hyphenateBlock did not populate dirty draft');\n"
+      + "  // Conjunct halant cursor stepping (स्स -> स्|स)\n"
+      + "  if (computeDevanagariConjunctStep('स्स', 3, 'ArrowLeft') !== 2) throw new Error('Expected स्स ArrowLeft 3->2');\n"
+      + "  if (computeDevanagariConjunctStep('स्स', 2, 'ArrowLeft') !== null) throw new Error('Expected स्स ArrowLeft 2->native null');\n"
+      + "  if (computeDevanagariConjunctStep('स्स', 0, 'ArrowRight') !== 2 || computeDevanagariConjunctStep('स्स', 2, 'ArrowRight') !== 3) throw new Error('Expected स्स ArrowRight 0->2->3');\n"
+      + "  if (computeDevanagariConjunctStep('स्सी', 4, 'ArrowLeft') !== 2 || computeDevanagariConjunctStep('स्सी', 2, 'ArrowRight') !== 4) throw new Error('Expected स्सी ArrowLeft/Right stop at 2');\n"
+      + "  if (computeDevanagariConjunctStep('स्त्र', 5, 'ArrowLeft') !== 4 || computeDevanagariConjunctStep('स्त्र', 4, 'ArrowLeft') !== 2) {\n"
+      + "    throw new Error('Expected स्त्र ArrowLeft 5->4->2');\n"
+      + "  }\n"
+      + "  if (computeDevanagariConjunctStep('त्', 2, 'ArrowLeft') !== null || computeDevanagariConjunctStep('का', 2, 'ArrowLeft') !== null) {\n"
+      + "    throw new Error('Standalone त्/का should use native cursor step');\n"
+      + "  }\n"
+      + "  // Mock DOM querySelectorAll on unitsContainer for textarea-based Ctrl+F verification\n"
+      + "  const fakeTa = Object.assign(makeEl('ta_vp1'), { value: 'धर्मक्षेत्रे कुरुक्षेत्रे धर्मः', dataset: { blockId: 'vp1' }, tagName: 'TEXTAREA', setSelectionRange(s, e){ this.selectionStart = s; this.selectionEnd = e; } });\n"
+      + "  const fakeCard = Object.assign(makeEl('card0'), { dataset: { unitIdx: '0' }, querySelectorAll: sel => sel.includes('textarea') ? [fakeTa] : [] });\n"
+      + "  elems.unitsContainer.querySelectorAll = sel => sel.includes('.unit-card') ? [fakeCard] : [];\n"
+      + "  runDiffFind('धर्म');\n"
+      + "  if (elems.diffFindCount.textContent !== '1 / 2' || fakeTa.selectionStart !== 0 || fakeTa.selectionEnd !== 4) {\n"
+      + "    throw new Error('Ctrl+F first match failed: ' + elems.diffFindCount.textContent);\n"
+      + "  }\n"
+      + "  stepDiffFind(1);\n"
+      + "  if (elems.diffFindCount.textContent !== '2 / 2' || fakeTa.selectionStart !== 26) {\n"
+      + "    throw new Error('Ctrl+F step next failed: ' + elems.diffFindCount.textContent + ' start=' + fakeTa.selectionStart);\n"
+      + "  }\n"
+      + "  closeDiffFindBar();\n"
+      + "  if (elems.diffFindCount.textContent !== '') throw new Error('closeDiffFindBar did not clear count');\n"
+      + "  // Toggle help pane and layout via shortcuts\n"
+      + "  docListeners.keydown({ key: '?', ctrlKey: false, altKey: false, metaKey: false, shiftKey: false, preventDefault(){} });\n"
+      + "  if (elems.helpPane.style.display !== 'flex') throw new Error('? shortcut did not open helpPane');\n"
+      + "  if (!elems.commPopoverList.innerHTML.includes('draggable=\"true\"')) throw new Error('Dropdown rows missing draggable=true');\n"
+      + "  if (elems.commPickerBtn.textContent !== 'Commentaries (2) ▾') throw new Error('Unexpected btn text: ' + elems.commPickerBtn.textContent);\n"
+      + "  reorderCommDrag('English › गम्भीरानन्दः', 'शङ्करः › आनन्दगिरिः', false);\n"
+      + "  if (JSON.stringify(selectedComms) !== JSON.stringify(['English › गम्भीरानन्दः', 'शङ्करः › आनन्दगिरिः'])) throw new Error('Drag reorder failed: ' + JSON.stringify(selectedComms));\n"
+      + "  elems.layoutSel.value = 'side'; onLayoutChange();\n"
+      + "  if (layoutMode !== 'side' || localStorage.getItem('ecc_layout_mode') !== 'side') throw new Error('onLayoutChange failed');\n"
       + "  if (!elems.unitsContainer.innerHTML.includes('/api/open_local_diff?path=')) throw new Error('Missing unit local-diff-san link');\n"
       + "  if (!elems.affectedList.innerHTML.includes('local-diff-san ↗')) throw new Error('Missing affected local-diff-san link');\n"
       + "  dirtyDrafts['vp1'] = 'edited vp';\n"
@@ -454,3 +529,33 @@ def test_cli_main_suggest_and_html_js_syntax(monkeypatch: pytest.MonkeyPatch, tm
     js_path.write_text(harness, encoding="utf-8")
     proc = subprocess.run([node_bin, str(js_path)], capture_output=True, text=True, check=False)
     assert proc.returncode == 0 and "UI_HARNESS_OK" in proc.stdout, proc.stderr + proc.stdout
+
+
+def test_hyphenate_block_endpoint(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+  md_file = tmp_path / "01.md"
+  md_file.write_text(
+    "+++\ntitle = \"01\"\n+++\n<details open><summary>विश्वास-प्रस्तुतिः</summary>\n\nधर्मक्षेत्रे\n</details>\n",
+    encoding="utf-8",
+  )
+  app = server.create_app(initial_target=str(md_file))
+  client = TestClient(app)
+  bid = client.get("/api/workspace").json()["units"][0]["vp_block"]["block_id"]
+
+  # Simulated environment without local hyphene
+  monkeypatch.setattr(server, "is_hyphene_available", lambda: False)
+  assert client.get("/api/meta").json()["has_hyphene"] is False
+  assert client.get("/api/workspace").json()["has_hyphene"] is False
+
+  # Simulated environment with local hyphene
+  import types, sys as _sys
+  fake_mod = types.ModuleType("doc_curation.sanskrit.hyphenator")
+  fake_mod.hyphene = lambda text, clause_newlines=False: text.replace("तस्माद्भवति", "तस्माद् भवति")
+  fake_mod.is_neural_hyphenator_available = lambda: True
+  monkeypatch.setitem(_sys.modules, "doc_curation.sanskrit.hyphenator", fake_mod)
+  monkeypatch.setattr(server, "is_hyphene_available", lambda: True)
+  assert client.get("/api/meta").json()["has_hyphene"] is True
+
+  resp = client.post("/api/hyphenate_block", json={"block_id": bid, "body": "तस्माद्भवति"})
+  assert resp.status_code == 200
+  assert resp.json()["body"] == "तस्माद् भवति" and resp.json()["changed"] is True
+  assert client.post("/api/hyphenate_block", json={"block_id": "missing", "body": "x"}).status_code == 404

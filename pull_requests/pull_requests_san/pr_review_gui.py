@@ -194,8 +194,9 @@ class _AppStore:
 
   def run(self, fn: Callable[[], _T]) -> _T:
     try:
-      with self.lock:
-        return fn()
+      # PRReviewSession handles fine-grained cache & per-PR locks internally so background PR
+      # mutations never block reading or switching to another PR.
+      return fn()
     except pr_review.GitHubAPIError as exc:
       status = exc.status_code if 400 <= exc.status_code < 600 else 502
       raise HTTPException(status_code=status, detail=str(exc)) from exc

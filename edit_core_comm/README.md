@@ -27,8 +27,8 @@ Useful flags:
 
 ## Features
 
-- **Distraction-free side-by-side editing**: Shows only `विश्वास-प्रस्तुतिः` alongside the commentary(ies) you pick, hiding extraneous edition variants and `पद-पाठः` lists until selected.
+- **Distraction-free editing**: Shows `विश्वास-प्रस्तुतिः` cleanly stacked above (`Stacked` default, toggleable to `Side-by-side` via `Alt+W`) the commentary(ies) you pick in a drag-reorderable picker, hiding extraneous edition variants and `पद-पाठः` lists until selected, with a collapsible subtree file tree (`Ctrl+PgUp`/`PgDn`).
 - **Saves to the authoritative source block**: Edits inside prefilled `<div class="js_include">` host files are routed to the underlying `static/` target file (and transitively synced back into prefilled host files via `doc_curation`'s `surgical_prefill_transitive`).
 - **Tag-balance safety & conflict detection**: Refuses saves that unbalance `<details>`/`<div>` tags or overwrite external disk changes without force.
-- **Direct `local-diff-san` links**: Launch `local-diff-san` on any individual affected file or all session/dirty files together straight from the editor.
-- **Sanskrit ergonomics**: `Tiro Devanagari Sanskrit` typography, `GoldenDict` lookup (`Ctrl+G`), `Ctrl+S` save, IntelliJ IDEA & VS Code file links, and shared `diff_san` theme settings.
+- **Direct `local-diff-san` container launch (`Alt+D`)**: Launch `local-diff-san` in its dedicated `--app` browser window on any individual affected file or all session/dirty files together straight from the editor.
+- **Optional local `hyphene` (`Alt+H`) & Sanskrit ergonomics**: One-click block hyphenation when `doc_curation.sanskrit.hyphenator` neural weights are installed locally, `Tiro Devanagari Sanskrit` typography, codepoint-exact Find (`Ctrl+F`, `Ctrl+G`/`Ctrl+Shift+G`), `स्|स` virama cursor stepping in Devanagari conjuncts, `GoldenDict` lookup (`Alt+G`), `Ctrl+S` save, IntelliJ IDEA & VS Code file links, and shared `diff_san` theme settings.
