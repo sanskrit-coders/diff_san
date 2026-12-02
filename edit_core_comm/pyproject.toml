@@ -23,9 +23,9 @@ classifiers = [
   "Topic :: Text Processing :: Linguistic",
 ]
 dependencies = [
-  "doc_curation",
+  "doc_curation>=0.1.22",
   "fastapi>=0.100",
-  "local-diff-san>=0.1.28",
+  "local-diff-san>=0.1.39",
   "pull_requests_san>=0.1.41",
   "pydantic>=2.0",
   "uvicorn>=0.23",

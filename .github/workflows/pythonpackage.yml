@@ -111,7 +111,6 @@ jobs:
     - name: Install package and test dependencies
       run: |
         python -m pip install --upgrade pip
-        python -m pip install "git+https://github.com/sanskrit-coders/doc_curation.git"
         python -m pip install -e ../pull_requests -e ../local_diff -e . pytest httpx build
     - name: Test imports and CLI
       run: |
@@ -137,6 +136,7 @@ jobs:
         python -m pip install --upgrade pip build
         python -m build pull_requests
         python -m build local_diff
+        python -m build edit_core_comm
     - uses: pypa/gh-action-pypi-publish@release/v1
       with:
         user: __token__
@@ -148,4 +148,10 @@ jobs:
         user: __token__
         password: ${{ secrets.PYPI_API_TOKEN }}
         packages-dir: local_diff/dist
+        skip-existing: true
+    - uses: pypa/gh-action-pypi-publish@release/v1
+      with:
+        user: __token__
+        password: ${{ secrets.PYPI_API_TOKEN }}
+        packages-dir: edit_core_comm/dist
         skip-existing: true
