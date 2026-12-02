@@ -84,12 +84,12 @@ jobs:
     - name: Install package and test dependencies
       run: |
         python -m pip install --upgrade pip
-        python -m pip install "git+https://github.com/sanskrit-coders/doc_curation.git"
-        python -m pip install -e . pytest httpx build
+        python -m pip install -e ../../pull_requests -e . pytest httpx build
     - name: Test imports and CLI
       run: |
         python -c "import pada_svara; print(len(pada_svara.__all__))"
         pada_svara --help >/dev/null
+        vishvAsa_pada_svara --help >/dev/null
     - name: Build distribution
       run: |
         python -m build
@@ -137,6 +137,7 @@ jobs:
         python -m build pull_requests
         python -m build local_diff
         python -m build edit_core_comm
+        python -m build vishvAsa/pada_svara
     - uses: pypa/gh-action-pypi-publish@release/v1
       with:
         user: __token__
@@ -154,4 +155,10 @@ jobs:
         user: __token__
         password: ${{ secrets.PYPI_API_TOKEN }}
         packages-dir: edit_core_comm/dist
+        skip-existing: true
+    - uses: pypa/gh-action-pypi-publish@release/v1
+      with:
+        user: __token__
+        password: ${{ secrets.PYPI_API_TOKEN }}
+        packages-dir: vishvAsa/pada_svara/dist
         skip-existing: true

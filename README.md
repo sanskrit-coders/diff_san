@@ -58,7 +58,7 @@ local-diff-san                              # all dirty files in repo vs HEAD
 local-diff-san --export-static docs/local_diff/index.html
 ```
 
-### [`vishvAsa/pada_svara/`](vishvAsa/pada_svara/README.md) (`pada_svara`)
+### [`vishvAsa/pada_svara/`](vishvAsa/pada_svara/README.md) (`vishvAsa_pada_svara` on PyPI)
 
 Review UI and corpus scanner for Sanskrit Vedic accent fix suggestions (`[[OLD|NEW]]`) alongside aligned `विश्वास-प्रस्तुतिः`, `मूलम्`, and `पद-पाठः` context across `vishvAsa` repositories:
 
@@ -67,7 +67,7 @@ Review UI and corpus scanner for Sanskrit Vedic accent fix suggestions (`[[OLD|N
 - **Typography, lookup & VCS integration** — uses `Tiro Devanagari Sanskrit`, GoldenDict prātipadika lookup chips, IntelliJ IDEA `--line` links, `js_include` prefill sync, and scoped `git diff` / `git commit --only`.
 
 ```bash
-pip install -e ./vishvAsa/pada_svara
+pip install vishvAsa_pada_svara
 pada_svara --dir /path/to/vedAH_yajuH/content/maitrAyaNIyam/saMhitA/sarva-prastutiH
 ```
 
@@ -85,12 +85,12 @@ pada_svara --dir /path/to/vedAH_yajuH/content/maitrAyaNIyam/saMhitA/sarva-prastu
 
 ![Scoped Git Diff Modal](vishvAsa/pada_svara/docs/screenshots/file_diff_modal.png)
 
-### [`edit_core_comm/`](edit_core_comm/README.md) (`edit-core-comm`)
+### [`edit_core_comm/`](edit_core_comm/README.md) (`edit-core-comm` on PyPI)
 
 Focused editor showing `विश्वास-प्रस्तुतिः` side-by-side with selected commentaries across inline (`sarva-prastutiH`) and `js_include`-backed (`vishvAsa-prastutiH/`, `sarvASh_TIkAH/`) Vishvasa corpora, saving edits to the authoritative source blocks with transitive prefill sync and one-click `local-diff-san` launch links:
 
 ```bash
-pip install -e ./edit_core_comm
+pip install edit-core-comm
 edit-core-comm /path/to/vishvAsa/mahAbhAratam/.../01_arjuna-viShAda-yogaH
 ```
 

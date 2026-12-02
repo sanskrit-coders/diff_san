@@ -5,12 +5,13 @@ A FastAPI-backed local web GUI and scanner for reviewing Sanskrit Vedic accent f
 ## Installation
 
 ```bash
-pip install -e .
+pip install vishvAsa_pada_svara
 ```
 
-Or directly from GitHub:
+Or from source / GitHub:
 
 ```bash
+pip install -e .
 pip install "git+https://github.com/sanskrit-coders/diff_san.git#subdirectory=vishvAsa/pada_svara"
 ```
 
