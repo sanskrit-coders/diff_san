@@ -16,6 +16,7 @@
   }
   button.filter-pill:hover { filter: brightness(0.96); }
   button.filter-pill.active { box-shadow: 0 0 0 2px var(--accent); }
+  button.submission-busy { opacity: 0.55; cursor: progress; }
   .sidebar-prs {
     flex: 1.25;
     border-bottom: 1px solid var(--border);
@@ -482,6 +483,12 @@ let _lastGithubRefreshAt = Date.now();
 let _autoRefreshInFlight = false;
 let _autoRefreshTimerId = null;
 let _activityListenersBound = false;
+
+// Guards against duplicate GitHub comments/reviews from repeated button presses
+// while a previous post is still in flight (GitHub can take several seconds).
+const SUBMIT_DEDUPE_WINDOW_MS = 15000;
+const _inFlightSubmissions = new Set();
+const _recentSubmissionSignatures = new Map();
 const DIFF_SAN_STATIC_PR_VIEWER_URL = "https://sanskrit-coders.github.io/diff_san/pull_requests/";
 
 function parsePrDeepLinkTargetFromLocation() {
@@ -1851,12 +1858,12 @@ function renderActivePr() {
         </div>
         <textarea id="prReviewBody" class="review-textarea" placeholder="Write a PR comment or review summary (Alt+3 focuses) · Ctrl+Enter submits" oninput="prReviewDraftText=this.value">${esc(prReviewDraftText)}</textarea>
         <div class="row">
-          <button class="primary" onclick="submitSelectedReviewAction()">Submit <span class="kbd-hint" style="background:rgba(255,255,255,0.2); color:#fff;">Ctrl+Enter</span></button>
+          <button class="primary js-submit-btn" onclick="submitSelectedReviewAction()">Submit <span class="kbd-hint" style="background:rgba(255,255,255,0.2); color:#fff;">Ctrl+Enter</span></button>
           ${drafts.length ? `<button id="submitPendingReviewPanelBtn" class="primary submit-pending-review-btn" onclick="submitPendingReview()">Submit Pending Review (${drafts.length})</button>` : ""}
-          <button onclick="submitIssueComment()">Post General Comment</button>
-          <button onclick="submitFullReview('COMMENT')">Review: Comment</button>
-          <button class="danger" onclick="submitFullReview('REQUEST_CHANGES')">Request Changes</button>
-          <button class="green" onclick="submitFullReview('APPROVE')">Approve PR</button>
+          <button class="js-submit-btn" onclick="submitIssueComment()">Post General Comment</button>
+          <button class="js-submit-btn" onclick="submitFullReview('COMMENT')">Review: Comment</button>
+          <button class="danger js-submit-btn" onclick="submitFullReview('REQUEST_CHANGES')">Request Changes</button>
+          <button class="green js-submit-btn" onclick="submitFullReview('APPROVE')">Approve PR</button>
         </div>
       </div>
     </div>
@@ -2000,7 +2007,7 @@ function renderThreadHtml(item) {
   const replyHtml = rootCommentId
     ? `<div class="row" style="margin-top:4px; align-items:flex-end;">
         <textarea id="replyInput_${tk}" class="reply-input" rows="1" title="Reply to thread (Alt+Shift+S selects, Enter sends, Shift+Enter newline)" placeholder="Reply to thread (Alt+Shift+S selects, Shift+Enter for newline, Enter to send)..." onfocus="const b=this.closest('.thread-box'); if(b && b!==_activePrCommentEl) selectActivePrCommentEl(b);" oninput="autoResizeReplyBox(this)" onkeydown="if(event.key==='Enter'&&!event.shiftKey&&!event.altKey&&!event.metaKey){event.preventDefault(); event.stopPropagation(); submitReplyIdx(${tk});}"></textarea>
-        <button class="small primary" title="Reply to thread (Alt+Shift+S selects; Ctrl+Enter sends)" onclick="submitReplyIdx(${tk})">Reply</button>
+        <button class="small primary js-submit-btn" title="Reply to thread (Alt+Shift+S selects; Ctrl+Enter sends)" onclick="submitReplyIdx(${tk})">Reply</button>
         ${resolveBtn}
       </div>`
     : (resolveBtn ? `<div class="row" style="justify-content:flex-end; margin-top:4px;">${resolveBtn}</div>` : "");
@@ -2129,8 +2136,8 @@ function renderComposerHtml(c) {
     </div>
     <textarea id="compBody" class="review-textarea" placeholder="Write review comment (Ctrl+Enter posts immediately, Shift+Enter for newline)..." oninput="openComposer.body=this.value">${esc(c.body || '')}</textarea>
     <div class="row">
-      <button class="primary" onclick="postInlineComposer()">Post Comment Now</button>
-      <button onclick="queueInlineDraft()">Add to Pending Review</button>
+      <button class="primary js-submit-btn" onclick="postInlineComposer()">Post Comment Now</button>
+      <button class="js-submit-btn" onclick="queueInlineDraft()">Add to Pending Review</button>
       <button class="small" onclick="closeInlineComposer()">Cancel</button>
     </div>
   </div>`;
@@ -3001,15 +3008,26 @@ function _readComposerPayload() {
   return { path: openComposer.filename, line: openComposer.line, side, body, start_line: startLine, start_side: startLine ? side : null };
 }
 
-let _inlinePostInFlight = false;
-
 async function postInlineComposer() {
-  if (!activePrKey || !openComposer || _inlinePostInFlight) return;
-  showError("");
-  _inlinePostInFlight = true;
+  if (!activePrKey || !openComposer) return;
+  let bodyObj;
   try {
-    const bodyObj = { ..._readComposerPayload(), ...getDiffOptions() };
-    setStatus("Posting inline comment...");
+    bodyObj = { ..._readComposerPayload(), ...getDiffOptions() };
+  } catch (e) {
+    showError(e.message);
+    return;
+  }
+  const key = _submissionKey("inline_comment");
+  const sig = _submissionSignature(
+    "inline_comment",
+    bodyObj.body,
+    `${bodyObj.path}|${bodyObj.line}|${bodyObj.side}|${bodyObj.start_line ?? ""}`,
+  );
+  if (!_beginSubmission(key, sig)) return;
+  showError("");
+  setStatus("Posting inline comment...");
+  let ok = false;
+  try {
     const { owner, repo, number } = activePrKey;
     const data = await apiJson(
       `/api/pr/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${number}/inline_comment`,
@@ -3020,19 +3038,34 @@ async function postInlineComposer() {
     activePrData = data.pr;
     renderActivePr();
     setStatus("Comment posted", 2500);
+    ok = true;
   } catch (e) {
     showError(e.message);
     setStatus("");
   } finally {
-    _inlinePostInFlight = false;
+    _finishSubmission(key, sig, ok);
   }
 }
 
 async function queueInlineDraft() {
   if (!activePrKey || !openComposer) return;
-  showError("");
+  let bodyObj;
   try {
-    const bodyObj = _readComposerPayload();
+    bodyObj = _readComposerPayload();
+  } catch (e) {
+    showError(e.message);
+    return;
+  }
+  const key = _submissionKey("draft_comment");
+  const sig = _submissionSignature(
+    "draft_comment",
+    bodyObj.body,
+    `${bodyObj.path}|${bodyObj.line}|${bodyObj.side}|${bodyObj.start_line ?? ""}`,
+  );
+  if (!_beginSubmission(key, sig)) return;
+  showError("");
+  let ok = false;
+  try {
     const { owner, repo, number } = activePrKey;
     const data = await apiJson(
       `/api/pr/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${number}/draft_comment`,
@@ -3057,8 +3090,12 @@ async function queueInlineDraft() {
       else if (pane && prevTop != null) pane.scrollTop = prevTop;
     }
     setStatus("Added pending review comment", 2500);
+    ok = true;
   } catch (e) {
     showError(e.message);
+    setStatus("");
+  } finally {
+    _finishSubmission(key, sig, ok);
   }
 }
 
@@ -3210,6 +3247,57 @@ async function saveEditComment() {
   }
 }
 
+function _submissionKey(kind) {
+  if (!activePrKey) return null;
+  const { owner, repo, number } = activePrKey;
+  return `${kind}:${owner}/${repo}#${number}`;
+}
+
+function _submissionSignature(kind, body, detail = "") {
+  if (!activePrKey) return null;
+  const { owner, repo, number } = activePrKey;
+  return `${kind}|${owner}/${repo}#${number}|${detail}|${String(body ?? "").trim()}`;
+}
+
+function _setSubmissionButtonsDisabled(disabled) {
+  if (typeof document === "undefined" || typeof document.querySelectorAll !== "function") return;
+  const buttons = document.querySelectorAll(".js-submit-btn, .submit-pending-review-btn");
+  for (const btn of buttons) {
+    if (disabled) {
+      if (!btn.dataset) btn.dataset = {};
+      btn.dataset.submitWasDisabled = btn.disabled ? "1" : "0";
+      btn.disabled = true;
+      if (btn.classList && typeof btn.classList.add === "function") btn.classList.add("submission-busy");
+    } else {
+      if (!btn.dataset || btn.dataset.submitWasDisabled !== "1") btn.disabled = false;
+      if (btn.dataset) delete btn.dataset.submitWasDisabled;
+      if (btn.classList && typeof btn.classList.remove === "function") btn.classList.remove("submission-busy");
+    }
+  }
+}
+
+function _beginSubmission(key, signature, busyMessage = "Submission already in progress; please wait...") {
+  if (!key || !signature) return false;
+  if (_inFlightSubmissions.has(key)) {
+    setStatus(busyMessage, 3000);
+    return false;
+  }
+  const postedAt = _recentSubmissionSignatures.get(signature);
+  if (postedAt != null && Date.now() - postedAt < SUBMIT_DEDUPE_WINDOW_MS) {
+    setStatus("Duplicate submission ignored (already posted).", 3000);
+    return false;
+  }
+  _inFlightSubmissions.add(key);
+  _setSubmissionButtonsDisabled(true);
+  return true;
+}
+
+function _finishSubmission(key, signature, succeeded) {
+  if (key) _inFlightSubmissions.delete(key);
+  if (succeeded && signature) _recentSubmissionSignatures.set(signature, Date.now());
+  if (!_inFlightSubmissions.size) _setSubmissionButtonsDisabled(false);
+}
+
 async function submitPendingReview() {
   if (!activePrKey || !activePrData) return;
   const drafts = activePrData.pending_drafts || [];
@@ -3237,8 +3325,12 @@ async function submitReplyIdx(tk) {
   const inp = document.getElementById(`replyInput_${tk}`);
   const body = (inp?.value || "").trim();
   if (!body) return showError("Reply body cannot be empty.");
+  const key = _submissionKey("reply");
+  const sig = _submissionSignature("reply", body, String(rootCommentId));
+  if (!_beginSubmission(key, sig)) return;
   showError("");
   setStatus("Submitting reply...");
+  let ok = false;
   try {
     const { owner, repo, number } = activePrKey;
     const data = await apiJson(
@@ -3249,9 +3341,12 @@ async function submitReplyIdx(tk) {
     activePrData = data.pr;
     renderActivePr();
     setStatus("Reply posted", 2500);
+    ok = true;
   } catch (e) {
     showError(e.message);
     setStatus("");
+  } finally {
+    _finishSubmission(key, sig, ok);
   }
 }
 
@@ -3259,8 +3354,12 @@ async function submitIssueComment() {
   if (!activePrKey) return;
   const body = (document.getElementById("prReviewBody")?.value || "").trim();
   if (!body) return showError("Comment body cannot be empty.");
+  const key = _submissionKey("issue_comment");
+  const sig = _submissionSignature("issue_comment", body);
+  if (!_beginSubmission(key, sig)) return;
   showError("");
   setStatus("Posting PR comment...");
+  let ok = false;
   try {
     const { owner, repo, number } = activePrKey;
     const data = await apiJson(
@@ -3274,17 +3373,25 @@ async function submitIssueComment() {
     activePrData = data.pr;
     renderActivePr();
     setStatus("Comment posted", 2500);
+    ok = true;
   } catch (e) {
     showError(e.message);
     setStatus("");
+  } finally {
+    _finishSubmission(key, sig, ok);
   }
 }
 
 async function submitFullReview(eventType) {
   if (!activePrKey) return;
   const body = (document.getElementById("prReviewBody")?.value || "").trim();
+  const draftIds = (activePrData?.pending_drafts || []).map(d => d.draft_id || "").join(",");
+  const key = _submissionKey("review");
+  const sig = _submissionSignature("review", body, `${eventType}|${draftIds}`);
+  if (!_beginSubmission(key, sig)) return;
   showError("");
   setStatus(`Submitting ${eventType} review...`);
+  let ok = false;
   try {
     const { owner, repo, number } = activePrKey;
     const data = await apiJson(
@@ -3298,9 +3405,12 @@ async function submitFullReview(eventType) {
     activePrData = data.pr;
     renderActivePr();
     setStatus(`Review (${eventType}) submitted`, 2500);
+    ok = true;
   } catch (e) {
     showError(e.message);
     setStatus("");
+  } finally {
+    _finishSubmission(key, sig, ok);
   }
 }
 
