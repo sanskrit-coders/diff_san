@@ -44,6 +44,8 @@ Browse all open PRs across an organization or repo, inspect mergeability status,
 
 ![PR review overview](https://raw.githubusercontent.com/sanskrit-coders/diff_san/master/pull_requests/docs/screenshots/pr_review_overview.png)
 
+After a successful merge, the local server schedules a best-effort `git pull --ff-only` in `~/gitland/vishvAsa/<repo>` about a minute later (only when that checkout exists; it pulls the currently checked-out branch).
+
 ### 2-Pane Vedic Grapheme Diff & 3-Way Conflict Inspection
 Toggle Single-pane / 2-pane LHS/RHS mode and `Char (Grapheme \X)` to keep Vedic accent marks (`U+1CD3` `᳓`, etc.) attached to their akṣara, plus inspect 3-way overlapping merge conflicts before resolving or rebasing:
 

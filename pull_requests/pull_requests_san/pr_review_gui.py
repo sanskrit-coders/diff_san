@@ -550,7 +550,17 @@ def _register_mutation_routes(app: FastAPI, store: _AppStore) -> None:
         normalize=req.normalize,
         ignore_punct=req.ignore_punct,
       )
-      return {"merged": res["merged"], "pr": _pr_detail_payload(session, res["detail"])}
+      merged_payload = res["merged"] if isinstance(res["merged"], dict) else {}
+      did_merge = bool(merged_payload.get("merged"))
+      local_pull_scheduled = bool(
+        did_merge
+        and local_helpers.schedule_local_git_pull(session.client.local_org_dir, owner, repo)
+      )
+      return {
+        "merged": res["merged"],
+        "pr": _pr_detail_payload(session, res["detail"]),
+        "local_pull_scheduled": local_pull_scheduled,
+      }
 
     return store.run(_op)
 

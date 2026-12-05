@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import atexit
 import json
+import logging
 import os
 from pathlib import Path
 import re
@@ -24,6 +25,14 @@ import urllib.request
 import webbrowser
 
 from pydantic import BaseModel
+
+from pull_requests_san.auth import DEFAULT_OWNER
+
+
+logger = logging.getLogger(__name__)
+
+LOCAL_PULL_DELAY_SECONDS = 60.0
+LOCAL_PULL_TIMEOUT_SECONDS = 120.0
 
 
 _ACCENT_STRIP_RE = re.compile(r"[\u0951-\u0954\u1cd0-\u1cff\u0300-\u036f]")
@@ -302,6 +311,89 @@ def pick_directory_dialog(
     if proc.returncode == 0 and stdout and stdout.strip():
       return stdout.strip()
   return None
+
+
+def resolve_local_git_repo(
+  local_org_dir: str | Path | None,
+  owner: str,
+  repo: str,
+) -> Path | None:
+  """Return the local Git checkout for ``owner/repo`` under ``local_org_dir`` if present."""
+  if not local_org_dir:
+    return None
+  try:
+    root = Path(local_org_dir).expanduser().resolve()
+  except OSError:
+    return None
+  if not root.is_dir():
+    return None
+  if owner.lower() not in (root.name.lower(), DEFAULT_OWNER.lower()):
+    return None
+  cleaned_repo = (repo or "").strip()
+  if not cleaned_repo or "/" in cleaned_repo or "\\" in cleaned_repo or cleaned_repo in (".", ".."):
+    return None
+  try:
+    repo_root = (root / cleaned_repo).resolve()
+  except OSError:
+    return None
+  if not repo_root.is_relative_to(root) or not repo_root.is_dir():
+    return None
+  if not (repo_root / ".git").exists():
+    return None
+  return repo_root
+
+
+def pull_local_git_repo(
+  local_org_dir: str | Path | None,
+  owner: str,
+  repo: str,
+  *,
+  timeout_seconds: float = LOCAL_PULL_TIMEOUT_SECONDS,
+  run_fn: Callable[..., Any] | None = None,
+) -> dict[str, Any] | None:
+  """Run ``git pull --ff-only`` in the local checkout, or return None when not applicable."""
+  repo_root = resolve_local_git_repo(local_org_dir, owner, repo)
+  if repo_root is None:
+    return None
+  cmd = ["git", "-C", str(repo_root), "pull", "--ff-only"]
+  env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+  runner = run_fn or subprocess.run
+  try:
+    res = runner(cmd, capture_output=True, text=True, timeout=timeout_seconds, env=env, check=False)
+  except (OSError, subprocess.SubprocessError) as exc:
+    logger.warning("Local git pull failed for %s: %s", repo_root, exc)
+    return {"repo_root": str(repo_root), "ok": False, "output": str(exc)}
+  output = f"{res.stdout or ''}{res.stderr or ''}".strip()
+  ok = res.returncode == 0
+  if ok:
+    logger.info("Pulled merged changes into %s", repo_root)
+  else:
+    logger.warning("Local git pull failed in %s (exit %s): %s", repo_root, res.returncode, output)
+  return {"repo_root": str(repo_root), "ok": ok, "output": output}
+
+
+def schedule_local_git_pull(
+  local_org_dir: str | Path | None,
+  owner: str,
+  repo: str,
+  *,
+  delay_seconds: float = LOCAL_PULL_DELAY_SECONDS,
+) -> bool:
+  """Schedule a best-effort ``git pull --ff-only`` after a merged PR has propagated."""
+  repo_root = resolve_local_git_repo(local_org_dir, owner, repo)
+  if repo_root is None:
+    return False
+
+  def _run() -> None:
+    pull_local_git_repo(local_org_dir, owner, repo)
+
+  if delay_seconds <= 0:
+    _run()
+    return True
+  timer = threading.Timer(delay_seconds, _run)
+  timer.daemon = True
+  timer.start()
+  return True
 
 
 def focus_app_window(

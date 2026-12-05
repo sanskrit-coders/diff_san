@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -905,6 +906,83 @@ def test_client_fallback_v3_diff_and_unauth_guards(monkeypatch):
     client.submit_review("vishvAsa", "mahAbhAratam", 192, event="COMMENT", comments=[{"path": "01.md"}])
 
 
+def test_local_git_pull_scheduling_for_merged_prs(tmp_path: Path, monkeypatch):
+  from pull_requests_san import local_helpers
+
+  org_root = tmp_path / "vishvAsa"
+  repo_root = org_root / "mahAbhAratam"
+  (repo_root / ".git").mkdir(parents=True)
+  (org_root / "notGit" / "sub").mkdir(parents=True)
+
+  assert local_helpers.resolve_local_git_repo(org_root, "vishvAsa", "mahAbhAratam") == repo_root.resolve()
+  assert local_helpers.resolve_local_git_repo(org_root, "vishvAsa", "notGit") is None
+  assert local_helpers.resolve_local_git_repo(org_root, "otherOrg", "mahAbhAratam") is None
+  assert local_helpers.resolve_local_git_repo(org_root, "vishvAsa", "../mahAbhAratam") is None
+  assert local_helpers.resolve_local_git_repo(org_root, "vishvAsa", "missing") is None
+
+  calls = []
+
+  def fake_run(cmd, **kwargs):
+    calls.append((cmd, kwargs))
+    return subprocess.CompletedProcess(cmd, 0, stdout="Already up to date.\n", stderr="")
+
+  monkeypatch.setattr(local_helpers.subprocess, "run", fake_run)
+  assert local_helpers.schedule_local_git_pull(org_root, "vishvAsa", "mahAbhAratam", delay_seconds=0) is True
+  assert len(calls) == 1
+  cmd, kwargs = calls[0]
+  assert cmd == ["git", "-C", str(repo_root.resolve()), "pull", "--ff-only"]
+  assert kwargs["env"]["GIT_TERMINAL_PROMPT"] == "0"
+  assert kwargs["timeout"] == local_helpers.LOCAL_PULL_TIMEOUT_SECONDS
+
+  result = local_helpers.pull_local_git_repo(org_root, "vishvAsa", "mahAbhAratam")
+  assert result == {"repo_root": str(repo_root.resolve()), "ok": True, "output": "Already up to date."}
+  assert local_helpers.schedule_local_git_pull(org_root, "vishvAsa", "missing", delay_seconds=0) is False
+
+  def fake_fail(cmd, **kwargs):
+    return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="error: local changes would be overwritten\n")
+
+  failed = local_helpers.pull_local_git_repo(org_root, "vishvAsa", "mahAbhAratam", run_fn=fake_fail)
+  assert failed is not None and failed["ok"] is False and "local changes" in failed["output"]
+
+
+def test_pull_local_git_repo_uses_real_git(tmp_path: Path):
+  if not shutil.which("git"):
+    pytest.skip("git binary not installed")
+  from pull_requests_san import local_helpers
+
+  env = {
+    **os.environ,
+    "GIT_AUTHOR_NAME": "Test User",
+    "GIT_AUTHOR_EMAIL": "test@example.com",
+    "GIT_COMMITTER_NAME": "Test User",
+    "GIT_COMMITTER_EMAIL": "test@example.com",
+    "GIT_CONFIG_GLOBAL": os.devnull,
+  }
+
+  def git(cwd: Path, *args: str) -> None:
+    subprocess.run(["git", *args], cwd=cwd, env=env, check=True, capture_output=True, text=True)
+
+  org_root = tmp_path / "vishvAsa"
+  org_root.mkdir()
+  remote = tmp_path / "remote.git"
+  work = org_root / "mahAbhAratam"
+  peer = tmp_path / "peer"
+  git(tmp_path, "init", "--bare", "--initial-branch=master", str(remote))
+  git(tmp_path, "clone", str(remote), str(work))
+  (work / "a.md").write_text("one\n", encoding="utf-8")
+  git(work, "add", "a.md")
+  git(work, "commit", "-m", "one")
+  git(work, "push", "-u", "origin", "master")
+  git(tmp_path, "clone", str(remote), str(peer))
+  (peer / "a.md").write_text("two\n", encoding="utf-8")
+  git(peer, "commit", "-am", "two")
+  git(peer, "push")
+
+  result = local_helpers.pull_local_git_repo(org_root, "vishvAsa", "mahAbhAratam")
+  assert result is not None and result["ok"] is True, result
+  assert (work / "a.md").read_text(encoding="utf-8") == "two\n"
+
+
 def test_gui_endpoints_diff_comments_refresh_and_local_helpers(tmp_path: Path, monkeypatch):
   pytest.importorskip("fastapi")
   from fastapi.testclient import TestClient
@@ -923,6 +1001,14 @@ def test_gui_endpoints_diff_comments_refresh_and_local_helpers(tmp_path: Path, m
   session = PRReviewSession(client=client, default_owner="vishvAsa")
   app = pr_review_gui.create_app(session=session)
   tc = TestClient(app)
+
+  scheduled_pulls: list[tuple[str, str, str]] = []
+
+  def _fake_schedule_pull(local_org_dir, owner, repo, **kwargs):
+    scheduled_pulls.append((str(local_org_dir), owner, repo))
+    return True
+
+  monkeypatch.setattr(pr_review_gui.local_helpers, "schedule_local_git_pull", _fake_schedule_pull)
 
   r_html = tc.get("/")
   assert r_html.status_code == 200 and "<title>GitHub PR Character-Level Reviewer</title>" in r_html.text
@@ -1144,14 +1230,18 @@ def test_gui_endpoints_diff_comments_refresh_and_local_helpers(tmp_path: Path, m
   assert conf_data["conflicts"][0]["reason"] == "content_conflict"
   assert len(conf_data["conflicts"][0]["hunks"]) == 1
   assert tc.post("/api/pr/vishvAsa/mahAbhAratam/192/merge", json={"merge_method": "squash"}).status_code == 405
+  assert scheduled_pulls == []
 
   fake.pr_mergeable = True
   fake.pr_mergeable_state = "clean"
   assert tc.post("/api/pr/vishvAsa/mahAbhAratam/192/merge", json={"merge_method": "invalid"}).status_code == 400
+  assert scheduled_pulls == []
   assert tc.get("/api/prs?owner=vishvAsa&state=open&refresh=true").status_code == 200
   r_merge = tc.post("/api/pr/vishvAsa/mahAbhAratam/192/merge", json={"merge_method": "squash"})
   assert r_merge.status_code == 200
   assert r_merge.json()["merged"]["merged"] is True
+  assert r_merge.json()["local_pull_scheduled"] is True
+  assert scheduled_pulls == [(str(local_org), "vishvAsa", "mahAbhAratam")]
   assert r_merge.json()["pr"]["merged"] is True
   assert r_merge.json()["pr"]["summary"]["state"] == "closed"
   assert tc.get("/api/prs?owner=vishvAsa&state=open").json()["prs"] == []

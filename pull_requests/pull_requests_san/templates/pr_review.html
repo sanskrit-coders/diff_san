@@ -3866,7 +3866,8 @@ async function mergeActivePr() {
     syncPrSummaryListAfterUpdate(data.pr);
     applyPrFilters();
     renderActivePr();
-    setStatus(`Merged ${repo}#${number} (${mergeMethod})`, 3000);
+    const pullNote = data.local_pull_scheduled ? " · local pull in ~1 min" : "";
+    setStatus(`Merged ${repo}#${number} (${mergeMethod})${pullNote}`, 4000);
   } catch (e) {
     showError(e.message);
     setStatus("");
