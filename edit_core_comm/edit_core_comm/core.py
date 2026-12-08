@@ -10,10 +10,10 @@ import re
 from pathlib import Path
 from typing import Any, Sequence
 
-from doc_curation.md.content_processor import section_helper
-from doc_curation.md.content_processor.details import common as details_common
-from doc_curation.md.content_processor.include import seeker as include_seeker
-from doc_curation.md.content_processor.include import transformer as include_transformer
+from md_curation.content_processor import section_helper
+from md_curation.content_processor.details import common as details_common
+from md_curation.content_processor.include import seeker as include_seeker
+from md_curation.content_processor.include import transformer as include_transformer
 from local_diff_san import core as local_diff_core
 
 DEFAULT_HUGO_BASE_DIR = "/home/vvasuki/gitland/vishvAsa"

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "edit-core-comm"
-version = "0.1.1"
+version = "0.1.2"
 description = "Focused editor for विश्वास-प्रस्तुतिः and selected commentary blocks across vishvAsa Markdown corpora with prefill sync and local-diff-san links"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -23,7 +23,8 @@ classifiers = [
   "Topic :: Text Processing :: Linguistic",
 ]
 dependencies = [
-  "doc_curation>=0.1.22",
+  "doc_curation>=0.1.23",
+  "md-curation>=0.1.1",
   "fastapi>=0.100",
   "local-diff-san>=0.1.39",
   "pull_requests_san>=0.1.41",

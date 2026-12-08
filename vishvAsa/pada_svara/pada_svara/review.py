@@ -14,10 +14,10 @@ import subprocess
 import tempfile
 from typing import Any, Iterable, Sequence
 
-from doc_curation.md.content_processor import section_helper
-from doc_curation.md.content_processor.details import common as details_common
-from doc_curation.md.content_processor.include import seeker as include_seeker
-from doc_curation.md.content_processor.include import transformer as include_transformer
+from md_curation.content_processor import section_helper
+from md_curation.content_processor.details import common as details_common
+from md_curation.content_processor.include import seeker as include_seeker
+from md_curation.content_processor.include import transformer as include_transformer
 from doc_curation.sanskrit.accent import reconciler
 
 _DEV_SUG_RE = re.compile(r"\[\[([^|\]]*[\u0900-\u097f\u1cd0-\u1cff][^|\]]*)\|([^\]]+)\]\]")
