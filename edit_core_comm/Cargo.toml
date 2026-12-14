@@ -1,0 +1,21 @@
+[package]
+name = "edit-core-comm"
+version = "0.2.0"
+edition.workspace = true
+description = "Focused web editor for vishvAsa-prastuti side-by-side with selected commentary blocks (Rust port)"
+license = "MIT"
+
+[[bin]]
+name = "edit-core-comm"
+path = "src/main.rs"
+
+[dependencies]
+diff_san_shared = { path = "../shared" }
+md_curation = { path = "../../md_curation" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+axum = "0.8"
+regex = "1"
+fancy-regex = "0.14"
+sha1 = "0.10"

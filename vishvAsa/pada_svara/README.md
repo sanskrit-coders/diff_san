@@ -1,26 +1,19 @@
 # pada_svara
 
-A FastAPI-backed local web GUI and scanner for reviewing Sanskrit Vedic accent fix suggestions (`[[OLD|NEW]]`) alongside aligned `विश्वास-प्रस्तुतिः` and `पद-पाठः` blocks across `vishvAsa` Markdown corpora.
+An Axum-backed local web GUI and scanner (implemented in Rust, serving `templates/pada_svara.html` verbatim) for reviewing Sanskrit Vedic accent fix suggestions (`[[OLD|NEW]]`) alongside aligned `विश्वास-प्रस्तुतिः` and `पद-पाठः` blocks across `vishvAsa` Markdown corpora.
 
 ## Installation
 
 ```bash
-pip install vishvAsa_pada_svara
-```
-
-Or from source / GitHub:
-
-```bash
-pip install -e .
-pip install "git+https://github.com/sanskrit-coders/diff_san.git#subdirectory=vishvAsa/pada_svara"
+# From the diff_san workspace root:
+cargo build --release -p vishvAsa-pada-svara
+cp target/release/pada-svara ~/.local/bin/pada_svara   # or anywhere on PATH
 ```
 
 ## Usage
 
 ```bash
 pada_svara --dir /path/to/vedAH_yajuH/content/maitrAyaNIyam/saMhitA/sarva-prastutiH
-# or:
-python -m pada_svara --dir /path/to/vedAH_yajuH/content/maitrAyaNIyam/saMhitA/sarva-prastutiH
 ```
 
 Useful options:
@@ -28,6 +21,7 @@ Useful options:
 - `-n, --context-lines N`: Number of preceding/succeeding `पद-पाठः` lines to display around the target token (default: `3`).
 - `--port PORT`: Port to bind on `127.0.0.1` (default: `8765`, advancing to the next free port if busy).
 - `--no-browser`: Start the server without auto-opening a browser window.
+- `--restart`: Stop any running `pada_svara` server and start a fresh instance.
 
 ## Screenshots
 
@@ -57,5 +51,5 @@ Inspect per-file unified git diffs directly from the review workspace before run
 ## Development & Tests
 
 ```bash
-pytest -v
+cargo test --release -p vishvAsa-pada-svara
 ```

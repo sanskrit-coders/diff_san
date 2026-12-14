@@ -9,9 +9,9 @@ Diff tools tailored for Sanskrit and Indic scholarship (Devanagari, Vedic accent
 
 ## Tools
 
-### [`pull_requests/`](pull_requests/README.md) (`pull_requests_san` on PyPI)
+### [`pull_requests/`](pull_requests/README.md) (`pull_requests_san`)
 
-Interactive FastAPI web reviewer for GitHub Pull Requests across an entire organization (default `vishvAsa`) or single repository:
+Interactive Axum web reviewer (Rust) for GitHub Pull Requests across an entire organization (default `vishvAsa`) or single repository:
 
 - **Default Single-Pane Word Flow** (toggleable to 2-pane LHS/RHS) — matches space-separated strings across line breaks cleanly without failing on blank lines or reflowed paragraphs.
 - **Character & Vedic Grapheme Modes** — preserves trailing Vedic accent marks (including `U+1CD3` `᳓`) on grapheme clusters, or switches to raw Unicode codepoints.
@@ -23,7 +23,7 @@ Interactive FastAPI web reviewer for GitHub Pull Requests across an entire organ
 - **Static website bundle ([`pull_requests/` web app](https://sanskrit-coders.github.io/diff_san/pull_requests/))** — load any GitHub Pull Request directly in your browser via GitHub REST API + pure-JS `DiffSanEngine` (`pull_requests_san --export-static docs/pull_requests/index.html`).
 
 ```bash
-pip install pull_requests_san
+cargo build --release -p pull_requests_san
 pull_requests_san --owner vishvAsa --state open
 pull_requests_san --export-static docs/pull_requests/index.html
 ```
@@ -42,7 +42,7 @@ pull_requests_san --export-static docs/pull_requests/index.html
 
 ![2-pane Vedic grapheme and 3-way conflict diff](pull_requests/docs/screenshots/two_pane_grapheme_conflict.png)
 
-### [`local_diff/`](local_diff/README.md) (`local-diff-san` on PyPI)
+### [`local_diff/`](local_diff/README.md) (`local-diff-san`)
 
 Local file and Git `HEAD` diff viewer built on [`pull_requests_san`](pull_requests/README.md) for side-by-side and default single-pane word-flow Sanskrit diffing:
 
@@ -51,14 +51,14 @@ Local file and Git `HEAD` diff viewer built on [`pull_requests_san`](pull_reques
 - **Static website bundle ([`local_diff/` web app](https://sanskrit-coders.github.io/diff_san/local_diff/))** — pure-JS `DiffSanEngine` diffs 2 uploaded/dragged files or pasted texts right in the browser with zero server backend (`local-diff-san --export-static docs/local_diff/index.html`).
 
 ```bash
-pip install local-diff-san
+cargo build --release -p local-diff-san
 local-diff-san path/to/file.md              # file vs HEAD
 local-diff-san left.md right.md             # 2 local files
 local-diff-san                              # all dirty files in repo vs HEAD
 local-diff-san --export-static docs/local_diff/index.html
 ```
 
-### [`vishvAsa/pada_svara/`](vishvAsa/pada_svara/README.md) (`vishvAsa_pada_svara` on PyPI)
+### [`vishvAsa/pada_svara/`](vishvAsa/pada_svara/README.md) (`vishvAsa-pada-svara`)
 
 Review UI and corpus scanner for Sanskrit Vedic accent fix suggestions (`[[OLD|NEW]]`) alongside aligned `विश्वास-प्रस्तुतिः`, `मूलम्`, and `पद-पाठः` context across `vishvAsa` repositories:
 
@@ -67,7 +67,7 @@ Review UI and corpus scanner for Sanskrit Vedic accent fix suggestions (`[[OLD|N
 - **Typography, lookup & VCS integration** — uses `Tiro Devanagari Sanskrit`, GoldenDict prātipadika lookup chips, IntelliJ IDEA `--line` links, `js_include` prefill sync, and scoped `git diff` / `git commit --only`.
 
 ```bash
-pip install vishvAsa_pada_svara
+cargo build --release -p vishvAsa-pada-svara
 pada_svara --dir /path/to/vedAH_yajuH/content/maitrAyaNIyam/saMhitA/sarva-prastutiH
 ```
 
@@ -85,12 +85,12 @@ pada_svara --dir /path/to/vedAH_yajuH/content/maitrAyaNIyam/saMhitA/sarva-prastu
 
 ![Scoped Git Diff Modal](vishvAsa/pada_svara/docs/screenshots/file_diff_modal.png)
 
-### [`edit_core_comm/`](edit_core_comm/README.md) (`edit-core-comm` on PyPI)
+### [`edit_core_comm/`](edit_core_comm/README.md) (`edit-core-comm`)
 
 Focused editor showing `विश्वास-प्रस्तुतिः` side-by-side with selected commentaries across inline (`sarva-prastutiH`) and `js_include`-backed (`vishvAsa-prastutiH/`, `sarvASh_TIkAH/`) Vishvasa corpora, saving edits to the authoritative source blocks with transitive prefill sync and one-click `local-diff-san` launch links:
 
 ```bash
-pip install edit-core-comm
+cargo build --release -p edit-core-comm
 edit-core-comm /path/to/vishvAsa/mahAbhAratam/.../01_arjuna-viShAda-yogaH
 ```
 

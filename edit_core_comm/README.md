@@ -5,7 +5,9 @@ Focused web editor for editing **`विश्वास-प्रस्तुत
 ## Installation
 
 ```bash
-pip install -e ./edit_core_comm
+# From this repo (builds the `edit-core-comm` binary):
+cargo build --release -p edit-core-comm
+cp target/release/edit-core-comm ~/.local/bin/   # or anywhere on PATH
 ```
 
 ## Usage
@@ -14,8 +16,6 @@ pip install -e ./edit_core_comm
 # Point to a folder or a single Markdown file:
 edit-core-comm /path/to/vedAH_yajuH/content/.../07_pAramAtmikopaniShat
 edit-core-comm /path/to/mahAbhAratam/content/.../01_arjuna-viShAda-yogaH --comm "शङ्करः › आनन्दगिरिः"
-# Or via Python module:
-python -m edit_core_comm --dir /path/to/folder
 ```
 
 Useful flags:

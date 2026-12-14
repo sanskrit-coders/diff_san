@@ -1,11 +1,13 @@
 # local-diff-san
 
-Single-pane word-flow, intra-word character/Vedic-grapheme, and 2-pane local diff viewer built on [`pull_requests_san`](../pull_requests/README.md) for Sanskrit and Indic scholarship.
+Single-pane word-flow, intra-word character/Vedic-grapheme, and 2-pane local diff viewer for Sanskrit and Indic scholarship. Implemented in Rust (binary `local-diff-san`); the JavaScript frontend in `templates/local_diff.html` plus the shared assets in `../assets/` is served verbatim.
 
 ## Install
 
 ```bash
-pip install local-diff-san
+# From this repo (builds the `local-diff-san` binary):
+cargo build --release -p local-diff-san
+cp target/release/local-diff-san ~/.local/bin/   # or anywhere on PATH
 ```
 
 ## Usage
@@ -26,9 +28,6 @@ local-diff-san path/to/dir
 
 # Export a standalone static HTML website (pure JS client-side file/text diffing)
 local-diff-san --export-static docs/local_diff/index.html
-
-# Or invoke as a Python module
-python -m local_diff_san old_file.md new_file.md
 ```
 
 ## Key Features

@@ -1,11 +1,13 @@
 # pull_requests_san
 
-Single-pane word-flow and character/grapheme-level GitHub Pull Request reviewer tailored for Sanskrit and Indic repositories (`vishvAsa` by default, or any `--owner` / `--repo`).
+Single-pane word-flow and character/grapheme-level GitHub Pull Request reviewer tailored for Sanskrit and Indic repositories (`vishvAsa` by default, or any `--owner` / `--repo`). Implemented in Rust (binary `pull_requests_san`); the JavaScript frontend in `templates/pr_review.html` plus the shared assets in `../assets/` is served verbatim.
 
 ## Install
 
 ```bash
-pip install pull_requests_san
+# From this repo (builds the `pull_requests_san` binary):
+cargo build --release -p pull_requests_san
+cp target/release/pull_requests_san ~/.local/bin/   # or anywhere on PATH
 ```
 
 ## Usage
@@ -20,7 +22,7 @@ pull_requests_san --export-static docs/pull_requests/index.html
 pull_requests_san --owner vishvAsa --state open
 
 # Review a specific repo or use module invocation
-python -m pull_requests_san --owner vishvAsa --repo mahAbhAratam
+pull_requests_san --owner vishvAsa --repo mahAbhAratam
 ```
 
 GitHub authentication is auto-resolved in order from `--token`, `GITHUB_TOKEN`/`GH_TOKEN`, `~/.config/gh/hosts.yml`, `gh auth token`, or optional `tokens.toml` (`curation_utils.creds` / TOML fallback).
@@ -30,7 +32,7 @@ GitHub authentication is auto-resolved in order from `--token`, `GITHUB_TOKEN`/`
 - **Single-pane word-flow diff** (default) matching changed space-separated strings inline without requiring strict line-by-line alignment (toggleable to 2-pane LHS/RHS) and highlighting intra-word character differences cleanly.
 - **Vedic grapheme & codepoint modes** keeping trailing Vedic svaras (including `U+1CD3` `᳓`) attached to their akṣara (`Alt+W` toggles between `Word` and `Char (Grapheme \X)`).
 - **Unicode normalization (`NFC`/`NFD`/`NFKC`) & `Ignore punct`** (`।`, `॥`, quotes, commas) adapted from `bhashika-org-in/wordiff`.
-- **Full GitHub review & PR management**: inline line/range comments (`Ctrl+Click` or `Shift+Click`/`↑`/`↓` + `Ctrl+Enter`), `Tab`/`Shift+Tab` stepping across individual diffs (moving selected line across lines/files), `Ctrl+Space` **"Checked until here"** green checkpoint persisted per PR, multiline `Shift+Enter` replies, right-click **Copy link to line in PR** / **Copy diff_san line link** / **Copy diff for bug report**, `🔗` **Copy PR URL** icon beside `🌐`, deep links (`?pr=...&file=...&side=...&line=...`), `Ctrl+F` codepoint-exact search (finding combining marks like `ँ`), Sandhi diff highlighting (default ON, jump with `◀`/`▶` or `Alt+Shift+↑`/`↓`), draft review batching, approve / request changes, resolve threads, mergeability & 3-way conflict inspection, open PR in main browser (`Alt+B`), merge PR (`Alt+Shift+M`), close/reopen PR (`Alt+Shift+C`).
+- **Full GitHub review & PR management**: inline line/range comments (`Ctrl+Click` or `Shift+Click`/`↑`/`↓` + `Ctrl+Enter`), `Tab`/`Shift+Tab` stepping across individual diffs (moving selected line across lines/files), `Ctrl+Space` **"Checked until here"** green checkpoint persisted per PR, multiline `Shift+Enter` replies, right-click **Copy link to line in PR** / **Copy diff_san line link** / **Copy diff for bug report**, `🔗` **Copy PR URL** icon beside `🌐`, deep links (`?pr=...&file=...&side=...&line=...`), `Ctrl+F` codepoint-exact search (finding combining marks like `ँ`), Sandhi diff highlighting (default ON, jump with `◀`/`▶` or `Alt+Shift+↑`/`↓`), draft review batching, edit/delete posted comments (✎/✕ buttons; Ctrl+Alt+D deletes the selected comment), approve / request changes, resolve threads, mergeability & 3-way conflict inspection, open PR in main browser (`Alt+B`), merge PR (`Alt+Shift+M`), close/reopen PR (`Alt+Shift+C`).
 
 ## Screenshots
 

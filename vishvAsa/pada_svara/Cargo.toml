@@ -1,0 +1,28 @@
+[package]
+name = "vishvAsa-pada-svara"
+version = "0.2.0"
+edition.workspace = true
+description = "Web review GUI and scanner for Vedic padapāṭha and विश्वास-प्रस्तुतिः accent fix suggestions (Rust port)"
+license = "MIT"
+
+[[bin]]
+name = "pada-svara"
+path = "src/main.rs"
+
+[dependencies]
+diff_san_shared = { path = "../../shared" }
+doc_curation = { path = "../../../doc_curation" }
+md_curation = { path = "../../../md_curation" }
+vidyut-lipi = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+axum = "0.8"
+regex = "1"
+fancy-regex = "0.14"
+sha1 = "0.10"
+tempfile = "3"
+glob = "0.3"
+
+[dev-dependencies]
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }

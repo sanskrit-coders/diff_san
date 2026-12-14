@@ -1,0 +1,21 @@
+[package]
+name = "pull_requests_san"
+version = "0.2.0"
+edition.workspace = true
+description = "Single-pane word-flow and character-level GitHub PR review tool for Sanskrit & Indic repositories (Rust port)"
+license = "MIT"
+
+[[bin]]
+name = "pull_requests_san"
+path = "src/main.rs"
+
+[dependencies]
+diff_san_shared = { path = "../shared" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+axum = "0.8"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+chrono = "0.4"
+base64 = "0.22"
+toml = "0.8"

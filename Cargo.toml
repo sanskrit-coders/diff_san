@@ -1,0 +1,11 @@
+[workspace]
+resolver = "2"
+members = ["shared", "local_diff", "pull_requests", "edit_core_comm", "vishvAsa/pada_svara"]
+
+[workspace.package]
+edition = "2021"
+
+[patch.crates-io]
+md_curation = { path = "../md_curation" }
+doc_curation = { path = "../doc_curation" }
+curation_utils = { path = "../curation_utils" }
