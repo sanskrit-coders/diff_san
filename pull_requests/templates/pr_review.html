@@ -1877,6 +1877,7 @@ function renderActivePr() {
         <div class="row">
           <button class="primary js-submit-btn" onclick="submitSelectedReviewAction()">Submit <span class="kbd-hint" style="background:rgba(255,255,255,0.2); color:#fff;">Ctrl+Enter</span></button>
           ${drafts.length ? `<button id="submitPendingReviewPanelBtn" class="primary submit-pending-review-btn" onclick="submitPendingReview()">Submit Pending Review (${drafts.length})</button>` : ""}
+          <button class="js-submit-btn" onclick="clearReviewSummary()" title="Delete pending review summary text">Delete summary</button>
           <button class="js-submit-btn" onclick="submitIssueComment()">Post General Comment</button>
           <button class="js-submit-btn" onclick="submitFullReview('COMMENT')">Review: Comment</button>
           <button class="danger js-submit-btn" onclick="submitFullReview('REQUEST_CHANGES')">Request Changes</button>
@@ -1911,6 +1912,16 @@ function submitSelectedReviewAction() {
     return submitIssueComment();
   }
   return submitFullReview(selectedReviewAction);
+}
+
+function clearReviewSummary() {
+  prReviewDraftText = "";
+  const inp = document.getElementById("prReviewBody");
+  if (inp) {
+    inp.value = "";
+    inp.focus();
+  }
+  setStatus("Deleted pending review summary", 1500);
 }
 
 function focusFeedbackInput() {

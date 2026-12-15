@@ -1178,6 +1178,13 @@ vm.runInContext({code_json}, sandbox);
   assert.equal(vm.runInContext("activePrData.summary.number", sandbox), 2);
   assert.equal(vm.runInContext("prReviewDraftText", sandbox), "typing in PR2");
   assert.equal(reviewBox.value, "typing in PR2");
+
+  // 3. Clear pending review summary clears draft text and textarea.
+  vm.runInContext(`prReviewDraftText = "pending summary";`, sandbox);
+  reviewBox.value = "pending summary";
+  sandbox.clearReviewSummary();
+  assert.equal(vm.runInContext("prReviewDraftText", sandbox), "");
+  assert.equal(reviewBox.value, "");
 }})().catch((e) => {{ console.error(e); process.exit(1); }});
 "#,
                 code_json = serde_json::to_string(&stripped_init).unwrap(),
