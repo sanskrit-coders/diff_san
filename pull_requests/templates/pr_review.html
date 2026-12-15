@@ -3039,17 +3039,24 @@ async function postInlineComposer() {
   showError("");
   setStatus("Posting inline comment...");
   let ok = false;
+  const targetPrKey = { owner: activePrKey.owner, repo: activePrKey.repo, number: activePrKey.number };
   try {
-    const { owner, repo, number } = activePrKey;
+    const { owner, repo, number } = targetPrKey;
     const data = await apiJson(
       `/api/pr/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${number}/inline_comment`,
       { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(bodyObj) },
       "Failed to submit inline comment"
     );
-    openComposer = null;
-    activePrData = data.pr;
-    renderActivePr();
-    setStatus("Comment posted", 2500);
+    if (_prKeyEquals(activePrKey, targetPrKey)) {
+      openComposer = null;
+      prDetailReqSeq += 1;
+      activePrData = data.pr;
+      renderActivePr();
+      setStatus("Comment posted", 2500);
+    } else {
+      if (data?.pr) syncPrSummaryListAfterUpdate(data.pr, { skipRemoval: true, rerenderSidebar: true });
+      setStatus(`Comment posted on ${repo}#${number}`, 3000);
+    }
     ok = true;
   } catch (e) {
     showError(e.message);
@@ -3077,31 +3084,36 @@ async function queueInlineDraft() {
   if (!_beginSubmission(key, sig)) return;
   showError("");
   let ok = false;
+  const targetPrKey = { owner: activePrKey.owner, repo: activePrKey.repo, number: activePrKey.number };
   try {
-    const { owner, repo, number } = activePrKey;
+    const { owner, repo, number } = targetPrKey;
     const data = await apiJson(
       `/api/pr/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${number}/draft_comment`,
       { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(bodyObj) },
       "Failed to add draft comment"
     );
-    openComposer = null;
-    activePrData.pending_drafts = data.pending_drafts || [];
-    const createdId = data.draft?.draft_id || activePrData.pending_drafts[activePrData.pending_drafts.length - 1]?.draft_id || "";
-    const pane = typeof document !== "undefined" ? document.getElementById("mainPane") : null;
-    const prevTop = pane ? pane.scrollTop : null;
-    renderActivePr();
-    const draftEl = (createdId && typeof document !== "undefined" && typeof document.querySelector === "function")
-      ? document.querySelector(`#filesDiffContainer .pending-draft[data-draft-id="${(typeof CSS !== "undefined" && CSS && typeof CSS.escape === "function") ? CSS.escape(createdId) : createdId}"]`)
-      : null;
-    if (draftEl && typeof draftEl.scrollIntoView === "function") {
-      draftEl.scrollIntoView({ block: "center" });
-    } else if (selectedDiffRowKey) {
-      const selMeta = renderedDiffRows.find(r => r.rowKey === selectedDiffRowKey);
-      const selEl = selMeta ? document.getElementById(selMeta.domId) : null;
-      if (selEl && typeof selEl.scrollIntoView === "function") selEl.scrollIntoView({ block: "center" });
-      else if (pane && prevTop != null) pane.scrollTop = prevTop;
+    if (_prKeyEquals(activePrKey, targetPrKey) && activePrData) {
+      openComposer = null;
+      activePrData.pending_drafts = data.pending_drafts || [];
+      const createdId = data.draft?.draft_id || activePrData.pending_drafts[activePrData.pending_drafts.length - 1]?.draft_id || "";
+      const pane = typeof document !== "undefined" ? document.getElementById("mainPane") : null;
+      const prevTop = pane ? pane.scrollTop : null;
+      renderActivePr();
+      const draftEl = (createdId && typeof document !== "undefined" && typeof document.querySelector === "function")
+        ? document.querySelector(`#filesDiffContainer .pending-draft[data-draft-id="${(typeof CSS !== "undefined" && CSS && typeof CSS.escape === "function") ? CSS.escape(createdId) : createdId}"]`)
+        : null;
+      if (draftEl && typeof draftEl.scrollIntoView === "function") {
+        draftEl.scrollIntoView({ block: "center" });
+      } else if (selectedDiffRowKey) {
+        const selMeta = renderedDiffRows.find(r => r.rowKey === selectedDiffRowKey);
+        const selEl = selMeta ? document.getElementById(selMeta.domId) : null;
+        if (selEl && typeof selEl.scrollIntoView === "function") selEl.scrollIntoView({ block: "center" });
+        else if (pane && prevTop != null) pane.scrollTop = prevTop;
+      }
+      setStatus("Added pending review comment", 2500);
+    } else {
+      setStatus(`Added pending review comment on ${repo}#${number}`, 3000);
     }
-    setStatus("Added pending review comment", 2500);
     ok = true;
   } catch (e) {
     showError(e.message);
@@ -3117,19 +3129,24 @@ async function deleteDraftById(draftId, fallbackIdx = -1) {
   const draft = (draftId ? list.find(d => String(d.draft_id) === String(draftId)) : null) || list[fallbackIdx];
   if (!draft) return;
   showError("");
+  const targetPrKey = { owner: activePrKey.owner, repo: activePrKey.repo, number: activePrKey.number };
   try {
-    const { owner, repo, number } = activePrKey;
+    const { owner, repo, number } = targetPrKey;
     const data = await apiJson(
       `/api/pr/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${number}/draft_comment/${encodeURIComponent(draft.draft_id)}`,
       { method: "DELETE" },
       "Failed to remove draft"
     );
-    const pane = typeof document !== "undefined" ? document.getElementById("mainPane") : null;
-    const prevTop = pane ? pane.scrollTop : null;
-    activePrData.pending_drafts = data.pending_drafts || [];
-    renderActivePr();
-    if (pane && prevTop != null) pane.scrollTop = prevTop;
-    setStatus("Removed pending review comment", 2000);
+    if (_prKeyEquals(activePrKey, targetPrKey) && activePrData) {
+      const pane = typeof document !== "undefined" ? document.getElementById("mainPane") : null;
+      const prevTop = pane ? pane.scrollTop : null;
+      activePrData.pending_drafts = data.pending_drafts || [];
+      renderActivePr();
+      if (pane && prevTop != null) pane.scrollTop = prevTop;
+      setStatus("Removed pending review comment", 2000);
+    } else {
+      setStatus(`Removed pending review comment on ${repo}#${number}`, 2500);
+    }
   } catch (e) {
     showError(e.message);
   }
@@ -3209,6 +3226,7 @@ function renderEditableCommentBody(kind, id, rawBody, surface = "inline") {
   ) {
     return `<div class="inline-composer comment-edit-box" style="margin-top:4px;">
       <textarea id="commentEditInput" class="reply-input" rows="3" style="width:100%;" placeholder="Edit comment (Shift+Enter for newline, Enter or Ctrl+Enter to save, Esc to cancel)..." oninput="if(activeCommentEdit) activeCommentEdit.body=this.value" onkeydown="if(event.key==='Enter'&&!event.shiftKey&&!event.altKey&&!event.metaKey){event.preventDefault(); event.stopPropagation(); saveEditComment();}else if(event.key==='Escape'){event.preventDefault(); event.stopPropagation(); cancelEditComment();}">${esc(activeCommentEdit.body)}</textarea>
+      <div id="commentEditError" class="comment-edit-error" style="display:none; color:var(--red); font-size:14px;"></div>
       <div class="row" style="justify-content:flex-end; gap:6px;">
         <button class="small" type="button" onclick="cancelEditComment()">Cancel</button>
         <button id="saveCommentEditBtn" class="small primary" type="button" onclick="saveEditComment()">Save</button>
@@ -3237,7 +3255,8 @@ async function deleteCommentByKind(kind, id) {
   const builder = _COMMENT_DELETE_ENDPOINTS[kind];
   if (!builder) return;
   if (typeof window.confirm === "function" && !window.confirm("Delete this comment on GitHub? This cannot be undone.")) return;
-  const { owner, repo, number } = activePrKey;
+  const targetPrKey = { owner: activePrKey.owner, repo: activePrKey.repo, number: activePrKey.number };
+  const { owner, repo, number } = targetPrKey;
   const qs = new URLSearchParams(getDiffOptions()).toString();
   showError("");
   setStatus("Deleting comment...");
@@ -3247,9 +3266,17 @@ async function deleteCommentByKind(kind, id) {
       { method: "DELETE" },
       "Failed to delete comment"
     );
-    if (data.pr) activePrData = data.pr;
-    _rerenderPrPreservingScroll();
-    setStatus("Deleted comment", 2500);
+    if (_prKeyEquals(activePrKey, targetPrKey)) {
+      if (data.pr) {
+        prDetailReqSeq += 1;
+        activePrData = data.pr;
+      }
+      _rerenderPrPreservingScroll();
+      setStatus("Deleted comment", 2500);
+    } else {
+      if (data?.pr) syncPrSummaryListAfterUpdate(data.pr, { skipRemoval: true, rerenderSidebar: true });
+      setStatus(`Deleted comment on ${repo}#${number}`, 3000);
+    }
   } catch (e) {
     showError(e.message);
     setStatus("");
@@ -3300,19 +3327,35 @@ function deleteSelectedPrComment() {
 async function saveEditComment() {
   if (!activePrKey || !activeCommentEdit) return;
   const inp = typeof document !== "undefined" ? document.getElementById("commentEditInput") : null;
+  const errEl = typeof document !== "undefined" ? document.getElementById("commentEditError") : null;
+  const saveBtn = typeof document !== "undefined" ? document.getElementById("saveCommentEditBtn") : null;
+  const showInlineErr = (msg) => {
+    if (errEl) {
+      errEl.textContent = msg || "";
+      if (errEl.style) errEl.style.display = msg ? "block" : "none";
+    }
+  };
   const rawBody = inp ? inp.value : activeCommentEdit.body;
   const body = String(rawBody || "").trim();
   if (!body) {
+    showInlineErr("Comment body cannot be empty.");
     showError("Comment body cannot be empty.");
     return;
   }
   const builder = _COMMENT_EDIT_ENDPOINTS[activeCommentEdit.kind];
   if (!builder) return;
   const kind = activeCommentEdit.kind;
-  const { owner, repo, number } = activePrKey;
-  const [url, method] = builder(owner, repo, number, activeCommentEdit.id);
+  const editId = activeCommentEdit.id;
+  const targetPrKey = { owner: activePrKey.owner, repo: activePrKey.repo, number: activePrKey.number };
+  const { owner, repo, number } = targetPrKey;
+  const [url, method] = builder(owner, repo, number, editId);
+  showInlineErr("");
   showError("");
   setStatus("Saving comment edit...");
+  if (saveBtn) {
+    saveBtn.disabled = true;
+    if (saveBtn.textContent != null) saveBtn.textContent = "Saving...";
+  }
   try {
     const payload = kind === "draft" ? { body } : { body, ...getDiffOptions() };
     const data = await apiJson(
@@ -3320,17 +3363,31 @@ async function saveEditComment() {
       { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) },
       "Failed to update comment"
     );
-    activeCommentEdit = null;
-    if (kind === "draft") {
-      activePrData.pending_drafts = data.pending_drafts || [];
-    } else if (data.pr) {
-      activePrData = data.pr;
+    if (_prKeyEquals(activePrKey, targetPrKey)) {
+      activeCommentEdit = null;
+      if (kind === "draft") {
+        if (activePrData) activePrData.pending_drafts = data.pending_drafts || [];
+      } else if (data.pr) {
+        prDetailReqSeq += 1;
+        activePrData = data.pr;
+      }
+      _rerenderPrPreservingScroll();
+      setStatus(kind === "draft" ? "Updated pending comment" : "Updated comment", 2500);
+    } else {
+      if (data?.pr) syncPrSummaryListAfterUpdate(data.pr, { skipRemoval: true, rerenderSidebar: true });
+      setStatus(`${kind === "draft" ? "Updated pending comment" : "Updated comment"} on ${repo}#${number}`, 3000);
     }
-    _rerenderPrPreservingScroll();
-    setStatus(kind === "draft" ? "Updated pending comment" : "Updated comment", 2500);
   } catch (e) {
+    if (_prKeyEquals(activePrKey, targetPrKey)) {
+      showInlineErr(e.message);
+    }
     showError(e.message);
     setStatus("");
+  } finally {
+    if (saveBtn && (saveBtn.isConnected === undefined || saveBtn.isConnected)) {
+      saveBtn.disabled = false;
+      if (saveBtn.textContent != null) saveBtn.textContent = "Save";
+    }
   }
 }
 
@@ -3418,16 +3475,23 @@ async function submitReplyIdx(tk) {
   showError("");
   setStatus("Submitting reply...");
   let ok = false;
+  const targetPrKey = { owner: activePrKey.owner, repo: activePrKey.repo, number: activePrKey.number };
   try {
-    const { owner, repo, number } = activePrKey;
+    const { owner, repo, number } = targetPrKey;
     const data = await apiJson(
       `/api/pr/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${number}/reply`,
       { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ comment_id: rootCommentId, body, ...getDiffOptions() }) },
       "Failed to post reply"
     );
-    activePrData = data.pr;
-    renderActivePr();
-    setStatus("Reply posted", 2500);
+    if (_prKeyEquals(activePrKey, targetPrKey)) {
+      prDetailReqSeq += 1;
+      activePrData = data.pr;
+      renderActivePr();
+      setStatus("Reply posted", 2500);
+    } else {
+      if (data?.pr) syncPrSummaryListAfterUpdate(data.pr, { skipRemoval: true, rerenderSidebar: true });
+      setStatus(`Reply posted on ${repo}#${number}`, 3000);
+    }
     ok = true;
   } catch (e) {
     showError(e.message);
@@ -3447,19 +3511,26 @@ async function submitIssueComment() {
   showError("");
   setStatus("Posting PR comment...");
   let ok = false;
+  const targetPrKey = { owner: activePrKey.owner, repo: activePrKey.repo, number: activePrKey.number };
   try {
-    const { owner, repo, number } = activePrKey;
+    const { owner, repo, number } = targetPrKey;
     const data = await apiJson(
       `/api/pr/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${number}/issue_comment`,
       { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ body, ...getDiffOptions() }) },
       "Failed to post comment"
     );
-    prReviewDraftText = "";
-    const inp = document.getElementById("prReviewBody");
-    if (inp) inp.value = "";
-    activePrData = data.pr;
-    renderActivePr();
-    setStatus("Comment posted", 2500);
+    if (_prKeyEquals(activePrKey, targetPrKey)) {
+      prReviewDraftText = "";
+      const inp = document.getElementById("prReviewBody");
+      if (inp) inp.value = "";
+      prDetailReqSeq += 1;
+      activePrData = data.pr;
+      renderActivePr();
+      setStatus("Comment posted", 2500);
+    } else {
+      if (data?.pr) syncPrSummaryListAfterUpdate(data.pr, { skipRemoval: true, rerenderSidebar: true });
+      setStatus(`Comment posted on ${repo}#${number}`, 3000);
+    }
     ok = true;
   } catch (e) {
     showError(e.message);
@@ -3479,19 +3550,26 @@ async function submitFullReview(eventType) {
   showError("");
   setStatus(`Submitting ${eventType} review...`);
   let ok = false;
+  const targetPrKey = { owner: activePrKey.owner, repo: activePrKey.repo, number: activePrKey.number };
   try {
-    const { owner, repo, number } = activePrKey;
+    const { owner, repo, number } = targetPrKey;
     const data = await apiJson(
       `/api/pr/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${number}/review`,
       { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ event: eventType, body, include_drafts: true, ...getDiffOptions() }) },
       "Failed to submit review"
     );
-    prReviewDraftText = "";
-    const inp = document.getElementById("prReviewBody");
-    if (inp) inp.value = "";
-    activePrData = data.pr;
-    renderActivePr();
-    setStatus(`Review (${eventType}) submitted`, 2500);
+    if (_prKeyEquals(activePrKey, targetPrKey)) {
+      prReviewDraftText = "";
+      const inp = document.getElementById("prReviewBody");
+      if (inp) inp.value = "";
+      prDetailReqSeq += 1;
+      activePrData = data.pr;
+      renderActivePr();
+      setStatus(`Review (${eventType}) submitted`, 2500);
+    } else {
+      if (data?.pr) syncPrSummaryListAfterUpdate(data.pr, { skipRemoval: true, rerenderSidebar: true });
+      setStatus(`Review (${eventType}) submitted on ${repo}#${number}`, 3000);
+    }
     ok = true;
   } catch (e) {
     showError(e.message);
@@ -3888,7 +3966,8 @@ function syncPrSummaryListAfterUpdate(detail, { skipRemoval = false, rerenderSid
 
 async function setActivePrState(nextState) {
   if (!activePrKey || !activePrData) return;
-  const { owner, repo, number } = activePrKey;
+  const targetPrKey = { owner: activePrKey.owner, repo: activePrKey.repo, number: activePrKey.number };
+  const { owner, repo, number } = targetPrKey;
   const verb = nextState === "closed" ? "Close" : "Reopen";
   if (typeof window.confirm === "function" && !window.confirm(`${verb} ${repo}#${number}?`)) {
     return;
@@ -3901,10 +3980,13 @@ async function setActivePrState(nextState) {
       { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ state: nextState, ...getDiffOptions() }) },
       `Failed to ${verb.toLowerCase()} PR`
     );
-    activePrData = data.pr;
     syncPrSummaryListAfterUpdate(data.pr);
     applyPrFilters();
-    renderActivePr();
+    if (_prKeyEquals(activePrKey, targetPrKey)) {
+      prDetailReqSeq += 1;
+      activePrData = data.pr;
+      renderActivePr();
+    }
     setStatus(`${verb === "Close" ? "Closed" : "Reopened"} ${repo}#${number}`, 2500);
   } catch (e) {
     showError(e.message);
@@ -3926,7 +4008,8 @@ async function mergeActivePr() {
     showError(ms.disabledReason || "PR cannot be merged right now.");
     return;
   }
-  const { owner, repo, number } = activePrKey;
+  const targetPrKey = { owner: activePrKey.owner, repo: activePrKey.repo, number: activePrKey.number };
+  const { owner, repo, number } = targetPrKey;
   const methodEl = document.getElementById("mergeMethodSelect") || document.getElementById("headerMergeMethodSelect");
   const mergeMethod = (methodEl ? methodEl.value : selectedMergeMethod) || "merge";
   selectedMergeMethod = mergeMethod;
@@ -3949,10 +4032,13 @@ async function mergeActivePr() {
       },
       "Failed to merge PR"
     );
-    activePrData = data.pr;
     syncPrSummaryListAfterUpdate(data.pr);
     applyPrFilters();
-    renderActivePr();
+    if (_prKeyEquals(activePrKey, targetPrKey)) {
+      prDetailReqSeq += 1;
+      activePrData = data.pr;
+      renderActivePr();
+    }
     const pullNote = data.local_pull_scheduled ? " · local pull in ~1 min" : "";
     setStatus(`Merged ${repo}#${number} (${mergeMethod})${pullNote}`, 4000);
   } catch (e) {

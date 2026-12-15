@@ -901,8 +901,149 @@ pub fn create_router(store: Arc<AppStore>) -> Router {
 
 #[cfg(test)]
 mod tests {
-    use super::load_html_template;
+    use super::{create_router, load_html_template, AppConfig, AppStore};
+    use crate::client::GitHubClient;
+    use crate::session::PRReviewSession;
+    use crate::transport::{Transport, TransportFuture, TransportRequest, TransportResponse};
+    use serde_json::{json, Value};
     use std::process::Command;
+    use std::sync::{Arc, Mutex};
+
+    struct ServerMockTransport {
+        issue_comments: Mutex<Vec<Value>>,
+    }
+
+    impl ServerMockTransport {
+        fn new() -> Self {
+            Self { issue_comments: Mutex::new(Vec::new()) }
+        }
+        fn resp(status: u16, v: Value) -> TransportResponse {
+            TransportResponse {
+                status,
+                text: if status == 204 { String::new() } else { v.to_string() },
+                headers: Vec::new(),
+            }
+        }
+    }
+
+    impl Transport for ServerMockTransport {
+        fn execute<'a>(&'a self, req: TransportRequest) -> TransportFuture<'a> {
+            Box::pin(async move {
+                let url = req.url.as_str();
+                let method = req.method.as_str();
+                if method == "POST" && url.ends_with("/issues/1/comments") {
+                    let body = req.body.as_ref().and_then(|b| b.get("body")).and_then(|v| v.as_str()).unwrap_or("").to_string();
+                    let mut list = self.issue_comments.lock().unwrap();
+                    let item = json!({
+                        "id": 700 + list.len() as i64,
+                        "user": {"login": "vvasuki"},
+                        "body": body,
+                        "created_at": "2026-12-15T00:00:00Z",
+                        "updated_at": "2026-12-15T00:00:00Z",
+                        "html_url": "https://github.com/o/r/pull/1#issuecomment-700"
+                    });
+                    list.push(item.clone());
+                    return Ok(Self::resp(201, item));
+                }
+                if method == "POST" && url.ends_with("/graphql") {
+                    let q = req.body.as_ref().and_then(|b| b.get("query")).and_then(|v| v.as_str()).unwrap_or("");
+                    if q.contains("reviewThreads") {
+                        return Ok(Self::resp(200, json!({"data": {"repository": {"pullRequest": {
+                            "merged": false, "mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN", "reviewDecision": null,
+                            "reviews": {"nodes": []},
+                            "reviewThreads": {"pageInfo": {"hasNextPage": false, "endCursor": null}, "nodes": []}
+                        }}}})));
+                    }
+                    return Ok(Self::resp(200, json!({"data": {}})));
+                }
+                if method == "GET" && url.ends_with("/pulls/1") {
+                    return Ok(Self::resp(200, json!({
+                        "number": 1, "title": "PR 1", "html_url": "https://github.com/o/r/pull/1",
+                        "state": "open", "draft": false, "user": {"login": "vvasuki"},
+                        "created_at": "2026-12-15T00:00:00Z", "updated_at": "2026-12-15T00:00:00Z", "body": "",
+                        "base": {"ref": "main", "sha": "base1"}, "head": {"ref": "feat", "sha": "head1", "repo": {"full_name": "o/r"}},
+                        "additions": 1, "deletions": 0, "changed_files": 1, "commits": 0, "mergeable": true, "mergeable_state": "clean"
+                    })));
+                }
+                if method == "GET" && url.ends_with("/pulls/1/files") {
+                    return Ok(Self::resp(200, json!([
+                        {"filename": "a.md", "status": "modified", "additions": 1, "deletions": 0, "changes": 1, "patch": "@@ -1,1 +1,1 @@\n-old\n+new"}
+                    ])));
+                }
+                if method == "GET" && url.ends_with("/issues/1/comments") {
+                    return Ok(Self::resp(200, Value::Array(self.issue_comments.lock().unwrap().clone())));
+                }
+                if method == "GET" && url.ends_with("/pulls/1/commits") {
+                    return Ok(Self::resp(200, json!([])));
+                }
+                Ok(Self::resp(200, json!({})))
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn http_draft_edit_and_issue_comment_roundtrip() {
+        let client = Arc::new(GitHubClient::with_transport(
+            Some("tok".to_string()),
+            Arc::new(ServerMockTransport::new()),
+        ));
+        let session = Arc::new(PRReviewSession::new(client, "o"));
+        let store = Arc::new(AppStore::new(
+            session,
+            AppConfig {
+                default_owner: "o".to_string(),
+                default_state: "pend_comm".to_string(),
+                default_repo: String::new(),
+                explicit_owner: false,
+                explicit_state: false,
+                explicit_repo: false,
+            },
+        ));
+        let app = create_router(store);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let srv = tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+
+        let http = reqwest::Client::new();
+        let base = format!("http://{}", addr);
+        let add_resp: Value = http
+            .post(format!("{}/api/pr/o/r/1/draft_comment", base))
+            .json(&json!({"path": "a.md", "line": 1, "side": "RIGHT", "body": "initial draft"}))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let draft_id = add_resp["draft"]["draft_id"].as_str().unwrap().to_string();
+
+        let patch_resp: Value = http
+            .patch(format!("{}/api/pr/o/r/1/draft_comment/{}", base, draft_id))
+            .json(&json!({"body": "edited draft"}))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(patch_resp["draft"]["body"].as_str(), Some("edited draft"));
+        assert_eq!(patch_resp["pending_drafts"][0]["body"].as_str(), Some("edited draft"));
+
+        let post_resp: Value = http
+            .post(format!("{}/api/pr/o/r/1/issue_comment", base))
+            .json(&json!({"body": "saved before switch"}))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(post_resp["pr"]["issue_comments"][0]["body"].as_str(), Some("saved before switch"));
+
+        srv.abort();
+    }
 
     #[test]
     fn pr_review_html_js_supports_draft_navigation_and_passes_node_check() {
@@ -918,12 +1059,121 @@ mod tests {
             let js = &rest[..end];
             let tmp = std::env::temp_dir().join("pr_review_check.js");
             std::fs::write(&tmp, js).unwrap();
-            let out = Command::new(node).arg("--check").arg(&tmp).output().unwrap();
+            let out = Command::new(&node).arg("--check").arg(&tmp).output().unwrap();
             let _ = std::fs::remove_file(&tmp);
             assert!(
                 out.status.success(),
                 "node --check failed: {}",
                 String::from_utf8_lossy(&out.stderr)
+            );
+
+            // Behavioral test: draft edit save closes edit box & cross-PR save does not clobber active PR.
+            let stripped_init = js.replacen("\ninit();", "\n// init disabled for test", 1);
+            let harness = format!(
+                r#"
+const assert = require("node:assert/strict");
+const vm = require("node:vm");
+const elements = new Map();
+function makeEl(id, extra = {{}}) {{
+  const el = {{
+    id, value: "", textContent: "", innerHTML: "", title: "", disabled: false,
+    style: {{}}, dataset: {{}}, classList: {{ toggle() {{}}, add() {{}}, remove() {{}}, contains() {{ return false; }} }},
+    querySelectorAll() {{ return []; }}, querySelector() {{ return null; }}, scrollIntoView() {{}}, focus() {{}},
+    setSelectionRange() {{}}, ...extra
+  }};
+  elements.set(id, el);
+  return el;
+}}
+for (const id of ["ownerInput","stateSelect","repoSelect","prSearchInput","diffModeSelect","normalizeSelect","ignorePunctChk","singlePaneChk","changedOnlyChk","wrapLinesChk","fontPxInput","prContainer","fileList","prList","prCountLabel","fileCountLabel","statusText","errorBanner","headerPrActions","bgTaskQueue","commentNavCount","commentNavBtn"]) {{
+  makeEl(id);
+}}
+const document = {{
+  getElementById: (id) => elements.get(id) || null,
+  querySelectorAll: () => [],
+  querySelector: () => null,
+  addEventListener() {{}},
+  documentElement: {{ style: {{ setProperty() {{}} }} }},
+}};
+const sandbox = {{
+  console, URLSearchParams, Set, Map, JSON, Math, Number, String, Array, Object, Boolean, Error, Promise, Date, encodeURIComponent,
+  document,
+  window: {{ addEventListener() {{}}, location: {{ protocol: "http:", search: "", href: "http://127.0.0.1:8770/" }} }},
+  localStorage: {{ getItem: () => null, setItem() {{}} }},
+  setTimeout, clearTimeout,
+}};
+vm.createContext(sandbox);
+vm.runInContext({code_json}, sandbox);
+
+(async () => {{
+  let pendingResolve = null;
+  sandbox.apiJson = (url, opts) => {{
+    if (url.endsWith("/draft_comment/draft_1") && opts && opts.method === "PATCH") {{
+      const parsed = JSON.parse(opts.body);
+      return Promise.resolve({{
+        draft: {{ draft_id: "draft_1", body: parsed.body }},
+        pending_drafts: [{{ draft_id: "draft_1", path: "a.md", line: 1, side: "RIGHT", body: parsed.body }}],
+      }});
+    }}
+    if (url.endsWith("/1/issue_comment")) {{
+      return new Promise((resolve) => {{ pendingResolve = resolve; }});
+    }}
+    throw new Error("unexpected apiJson call: " + url);
+  }};
+
+  // 1. Draft edit saves cleanly and clears activeCommentEdit.
+  vm.runInContext(`
+    activePrKey = {{ owner: "o", repo: "r", number: 2 }};
+    activePrData = {{
+      summary: {{ owner: "o", repo: "r", number: 2, repo_full_name: "o/r", state: "open", title: "PR2", author: "v", base_ref: "main", head_ref: "feat", additions: 1, deletions: 0, url: "https://github.com/o/r/pull/2" }},
+      files: [], issue_comments: [], reviews: [], review_threads: [],
+      pending_drafts: [{{ draft_id: "draft_1", path: "a.md", line: 1, side: "RIGHT", body: "old draft" }}],
+      commits: [], commits_count: 0, conflicts: []
+    }};
+    startEditComment("draft", "draft_1", "inline");
+  `, sandbox);
+  makeEl("commentEditInput", {{ value: "updated draft text" }});
+  makeEl("commentEditError");
+  makeEl("saveCommentEditBtn");
+  assert.ok(vm.runInContext("activeCommentEdit !== null", sandbox));
+  await sandbox.saveEditComment();
+  assert.equal(vm.runInContext("activeCommentEdit", sandbox), null);
+  assert.equal(vm.runInContext("activePrData.pending_drafts[0].body", sandbox), "updated draft text");
+
+  // 2. Saving in PR 1 while switching to PR 2 must NOT overwrite PR 2's activePrData or draft box.
+  vm.runInContext(`
+    activePrKey = {{ owner: "o", repo: "r", number: 1 }};
+    activePrData = {{ summary: {{ owner: "o", repo: "r", number: 1, repo_full_name: "o/r", state: "open" }}, files: [], issue_comments: [], reviews: [], review_threads: [], pending_drafts: [], commits: [], commits_count: 0, conflicts: [] }};
+  `, sandbox);
+  const reviewBox = makeEl("prReviewBody", {{ value: "comment for PR1" }});
+  const submitProm = sandbox.submitIssueComment();
+  assert.ok(pendingResolve, "issue_comment request should be in flight");
+  vm.runInContext(`
+    activePrKey = {{ owner: "o", repo: "r", number: 2 }};
+    activePrData = {{ summary: {{ owner: "o", repo: "r", number: 2, repo_full_name: "o/r", state: "open", title: "PR2" }}, files: [], issue_comments: [], reviews: [], review_threads: [], pending_drafts: [], commits: [], commits_count: 0, conflicts: [] }};
+    prReviewDraftText = "typing in PR2";
+  `, sandbox);
+  reviewBox.value = "typing in PR2";
+  pendingResolve({{
+    created: {{ id: 1 }},
+    pr: {{ summary: {{ owner: "o", repo: "r", number: 1, repo_full_name: "o/r", state: "open", title: "PR1" }}, files: [], issue_comments: [{{ id: 1, body: "comment for PR1" }}], reviews: [], review_threads: [], pending_drafts: [], commits: [], commits_count: 0, conflicts: [] }}
+  }});
+  await submitProm;
+  assert.equal(vm.runInContext("activePrData.summary.number", sandbox), 2);
+  assert.equal(vm.runInContext("prReviewDraftText", sandbox), "typing in PR2");
+  assert.equal(reviewBox.value, "typing in PR2");
+}})().catch((e) => {{ console.error(e); process.exit(1); }});
+"#,
+                code_json = serde_json::to_string(&stripped_init).unwrap(),
+            );
+            let h_tmp = std::env::temp_dir().join("pr_review_behavior_test.js");
+            std::fs::write(&h_tmp, harness).unwrap();
+            let b_out = Command::new(&node).arg(&h_tmp).output().unwrap();
+            let _ = std::fs::remove_file(&h_tmp);
+            assert!(
+                b_out.status.success(),
+                "JS behavior test failed:\nstdout: {}\nstderr: {}",
+                String::from_utf8_lossy(&b_out.stdout),
+                String::from_utf8_lossy(&b_out.stderr)
             );
         }
     }

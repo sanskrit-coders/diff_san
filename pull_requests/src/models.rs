@@ -78,6 +78,8 @@ pub struct ReviewComment {
     pub updated_at: String,
     pub url: String,
     pub in_reply_to_id: Option<i64>,
+    #[serde(skip)]
+    pub node_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]

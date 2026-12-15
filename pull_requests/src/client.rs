@@ -171,6 +171,11 @@ fn parse_graphql_thread_node(th: &Value) -> ReviewThread {
                     updated_at: jstr(c, "updatedAt"),
                     url: jstr(c, "url"),
                     in_reply_to_id: jobj(c, "replyTo").get("databaseId").and_then(|v| v.as_i64()),
+                    node_id: c
+                        .get("id")
+                        .and_then(|v| v.as_str())
+                        .filter(|s| !s.is_empty())
+                        .map(|s| s.to_string()),
                 })
                 .collect()
         })
@@ -367,7 +372,7 @@ query($owner: String!, $repo: String!, $number: Int!, $threadsAfter: String) {
           id isResolved isOutdated path line originalLine diffSide
           comments(first: 100) {
             nodes {
-              databaseId body createdAt updatedAt url
+              id databaseId body createdAt updatedAt url
               author { login }
               replyTo { databaseId }
             }
@@ -1000,6 +1005,7 @@ impl GitHubClient {
                         updated_at: jstr(c, "updated_at"),
                         url: jstr(c, "html_url"),
                         in_reply_to_id: c.get("in_reply_to_id").and_then(|v| v.as_i64()),
+                        node_id: c.get("node_id").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).map(|s| s.to_string()),
                     })
                     .collect(),
             });
@@ -1511,6 +1517,7 @@ impl GitHubClient {
                 updated_at: jstr(c, "updated_at"),
                 url: jstr(c, "html_url"),
                 in_reply_to_id: None,
+                node_id: c.get("node_id").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).map(|s| s.to_string()),
             })
             .collect();
         let commits = self.fetch_pull_request_commits(owner, repo, number).await?;
@@ -1960,6 +1967,48 @@ impl GitHubClient {
         let o = safe_segment(owner, "owner")?;
         let r = safe_segment(repo, "repo")?;
         self.rest_patch(&format!("/repos/{}/{}/pulls/comments/{}", o, r, comment_id), &json!({"body": text})).await
+    }
+
+    pub async fn update_review_comment_graphql(&self, comment_node_id: &str, body: &str) -> ClientResult<Value> {
+        let text = body.trim();
+        if text.is_empty() {
+            return Err(ClientError::Invalid("Comment body cannot be empty".to_string()));
+        }
+        if comment_node_id.trim().is_empty() {
+            return Err(ClientError::Invalid("GraphQL comment node ID is required".to_string()));
+        }
+        let gql = r#"
+        mutation($id: ID!, $body: String!) {
+          updatePullRequestReviewComment(input: { pullRequestReviewCommentId: $id, body: $body }) {
+            pullRequestReviewComment { id databaseId body updatedAt }
+          }
+        }
+        "#;
+        let data = self.graphql(gql, &json!({"id": comment_node_id, "body": text})).await?;
+        Ok(data
+            .get("updatePullRequestReviewComment")
+            .and_then(|v| v.get("pullRequestReviewComment"))
+            .cloned()
+            .unwrap_or(json!({})))
+    }
+
+    pub async fn delete_review_comment_graphql(&self, comment_node_id: &str) -> ClientResult<Value> {
+        if comment_node_id.trim().is_empty() {
+            return Err(ClientError::Invalid("GraphQL comment node ID is required".to_string()));
+        }
+        let gql = r#"
+        mutation($id: ID!) {
+          deletePullRequestReviewComment(input: { id: $id }) {
+            pullRequestReviewComment { id databaseId }
+          }
+        }
+        "#;
+        let data = self.graphql(gql, &json!({"id": comment_node_id})).await?;
+        Ok(data
+            .get("deletePullRequestReviewComment")
+            .and_then(|v| v.get("pullRequestReviewComment"))
+            .cloned()
+            .unwrap_or(json!({})))
     }
 
     pub async fn update_issue_comment(&self, owner: &str, repo: &str, comment_id: i64, body: &str) -> ClientResult<Value> {

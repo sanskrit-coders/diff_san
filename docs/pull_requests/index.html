@@ -1284,9 +1284,9 @@
       <button id="nextSandhiBtn" class="small" type="button" title="Next sandhi diff (Alt+Shift+↓)" onclick="jumpSandhiDiff(1)">▶</button>
     </span>
     <span class="row" style="gap:2px;">
-      <button id="commentNavBtn" class="small" type="button" title="Next PR comment (Ctrl+D / Ctrl+Shift+D; Alt+D / Alt+Shift+D for unresolved; resolved threads stay collapsed)" onclick="cyclePrComments(1)">Comments (<span id="commentNavCount">0</span>)</button>
-      <button id="prevCommentBtn" class="small" type="button" title="Previous PR comment (Ctrl+Shift+D; Alt+Shift+D for unresolved)" onclick="cyclePrComments(-1)">◀</button>
-      <button id="nextCommentBtn" class="small" type="button" title="Next PR comment (Ctrl+D; Alt+D for unresolved)" onclick="cyclePrComments(1)">▶</button>
+      <button id="commentNavBtn" class="small" type="button" title="Next PR comment (Ctrl+D / Ctrl+Shift+D; Alt+D / Alt+Shift+D for unresolved &amp; draft; resolved threads stay collapsed)" onclick="cyclePrComments(1)">Comments (<span id="commentNavCount">0</span>)</button>
+      <button id="prevCommentBtn" class="small" type="button" title="Previous PR comment (Ctrl+Shift+D; Alt+Shift+D for unresolved &amp; draft)" onclick="cyclePrComments(-1)">◀</button>
+      <button id="nextCommentBtn" class="small" type="button" title="Next PR comment (Ctrl+D; Alt+D for unresolved &amp; draft)" onclick="cyclePrComments(1)">▶</button>
     </span>
     <label title="Editor font size in px — matches VS Code (25) / IntelliJ IDEA (28)">Font: <input id="fontPxInput" type="number" min="14" max="42" value="26" style="width:48px;" onchange="applyEditorFont(this.value)" /></label>
     <label style="cursor:pointer;" title="Single pane inline word flow without line matching">
@@ -1319,7 +1319,7 @@
     <strong style="font-size:19px;">GitHub PR Character-Level Reviewer (diff_san)</strong>
     <button id="closeHelpBtn" class="small" type="button" onclick="closeHelpPane()">✕ Close</button>
   </div>
-  <div id="shortcutFooter" style="color:var(--muted); font-size:15px; padding:4px 0;"><strong>Shortcuts:</strong> <strong>Hold Alt/Ctrl</strong> Highlight button shortcut letters • <strong>Shift+Click</strong> / <strong>↑</strong>/<strong>↓</strong> Select line • <strong>Tab</strong> / <strong>Shift+Tab</strong> Step diffs • <strong>Ctrl+Space</strong> Checked until here • <strong>Click diff box</strong> Copy OLD➤➤NEW • <strong>Right-click</strong> Copy diff / PR line link • <strong>Ctrl+F</strong> Find (supports ँ) • <strong>Ctrl+G</strong> / <strong>Ctrl+Shift+G</strong> Next/Prev find • <strong>Ctrl+D</strong> / <strong>Ctrl+Shift+D</strong> Next/Prev comment • <strong>Alt+D</strong> / <strong>Alt+Shift+D</strong> Next/Prev unresolved • <strong>←</strong>/<strong>→</strong> Collapse/Expand resolved comment • <strong>Alt+S</strong> Resolve/Unresolve selected comment • <strong>Alt+Shift+S</strong> Reply selected comment • <strong>Alt+W</strong> Word/Char diff • <strong>PgUp</strong>/<strong>PgDn</strong> Page &amp; select first line • <strong>Shift+PgUp</strong>/<strong>PgDn</strong> Prev/Next file card in main pane • <strong>Ctrl+PgUp</strong>/<strong>PgDn</strong> Prev/Next left-pane PR or file • <strong>Alt+↑</strong>/<strong>↓</strong> Prev/Next diff line • <strong>Alt+Shift+↑</strong>/<strong>↓</strong> Prev/Next sandhi diff • <strong>Ctrl+Enter</strong> Comment selected line / Submit • <strong>Ctrl+Click</strong> Insert comment • <strong>Shift+Enter</strong> Multiline reply • <strong>Alt+O</strong> Open • <strong>Alt+C</strong> Pend+Comm • <strong>Alt+M</strong> Merged • <strong>Alt+L</strong>/<strong>0</strong> All • <strong>Alt+B</strong> Browser • <strong>Alt+Shift+M</strong> Merge • <strong>Alt+Shift+C</strong> Close/Reopen • <strong>Alt+1</strong> Approve • <strong>Alt+2</strong> Request Changes • <strong>Alt+3</strong> Feedback • <strong>Ctrl+R</strong> Refresh • <strong>j</strong>/<strong>k</strong> navigate files • <strong>[</strong>/<strong>]</strong> Prev/Next PR • <strong>?</strong> About/Shortcuts • <strong>Esc</strong> Close panel/bar/composer</div>
+  <div id="shortcutFooter" style="color:var(--muted); font-size:15px; padding:4px 0;"><strong>Shortcuts:</strong> <strong>Hold Alt/Ctrl</strong> Highlight button shortcut letters • <strong>Shift+Click</strong> / <strong>↑</strong>/<strong>↓</strong> Select line • <strong>Tab</strong> / <strong>Shift+Tab</strong> Step diffs • <strong>Ctrl+Space</strong> Checked until here • <strong>Click diff box</strong> Copy OLD➤➤NEW • <strong>Right-click</strong> Copy diff / PR line link • <strong>Ctrl+F</strong> Find (supports ँ) • <strong>Ctrl+G</strong> / <strong>Ctrl+Shift+G</strong> Next/Prev find • <strong>Ctrl+D</strong> / <strong>Ctrl+Shift+D</strong> Next/Prev comment • <strong>Alt+D</strong> / <strong>Alt+Shift+D</strong> Next/Prev unresolved &amp; draft • <strong>←</strong>/<strong>→</strong> Collapse/Expand resolved comment • <strong>Alt+S</strong> Resolve/Unresolve selected comment • <strong>Alt+Shift+S</strong> Reply selected comment • <strong>Ctrl+Alt+D</strong> Delete selected comment • <strong>Alt+W</strong> Word/Char diff • <strong>PgUp</strong>/<strong>PgDn</strong> Page &amp; select first line • <strong>Shift+PgUp</strong>/<strong>PgDn</strong> Prev/Next file card in main pane • <strong>Ctrl+PgUp</strong>/<strong>PgDn</strong> Prev/Next left-pane PR or file • <strong>Alt+↑</strong>/<strong>↓</strong> Prev/Next diff line • <strong>Alt+Shift+↑</strong>/<strong>↓</strong> Prev/Next sandhi diff • <strong>Ctrl+Enter</strong> Comment selected line / Submit • <strong>Ctrl+Click</strong> Insert comment • <strong>Shift+Enter</strong> Multiline reply • <strong>Alt+O</strong> Open • <strong>Alt+C</strong> Pend+Comm • <strong>Alt+M</strong> Merged • <strong>Alt+L</strong>/<strong>0</strong> All • <strong>Alt+B</strong> Browser • <strong>Alt+Shift+M</strong> Merge • <strong>Alt+Shift+C</strong> Close/Reopen • <strong>Alt+1</strong> Approve • <strong>Alt+2</strong> Request Changes • <strong>Alt+3</strong> Feedback • <strong>Ctrl+R</strong> Refresh • <strong>j</strong>/<strong>k</strong> navigate files • <strong>[</strong>/<strong>]</strong> Prev/Next PR • <strong>?</strong> About/Shortcuts • <strong>Esc</strong> Close panel/bar/composer</div>
   <footer id="aboutFooter" class="about-footer">
     <div>
       <strong>diff_san — Pull Requests</strong> (<a href="https://github.com/sanskrit-coders/diff_san" target="_blank" rel="noopener noreferrer">github.com/sanskrit-coders/diff_san</a>) —
@@ -6175,9 +6175,20 @@ if (typeof document !== "undefined") {
       if (raw.isSample) {
         throw new Error("Sample PR is offline-only and cannot be submitted to GitHub.");
       }
+      const base = `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
+      if (method === "DELETE") {
+        if (editKind === "review_summary") {
+          throw new Error("Review summaries cannot be deleted on GitHub (edit instead).");
+        }
+        const ghPath = editKind === "review_comment"
+          ? `${base}/pulls/comments/${Number(itemId)}`
+          : `${base}/issues/comments/${Number(itemId)}`;
+        await _ghRequest(ghPath, { method: "DELETE" });
+        const updatedRaw = await _fetchOrGetRawPrBundle(owner, repo, number, true);
+        return { deleted: { id: Number(itemId) }, pr: _buildPrDetailFromRaw(updatedRaw, reqBody) };
+      }
       const nextBody = String(reqBody?.body || "").trim();
       if (!nextBody) throw new Error("Comment body cannot be empty.");
-      const base = `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
       let updated = null;
       if (editKind === "review_comment") {
         updated = await _ghRequest(`${base}/pulls/comments/${Number(itemId)}`, { method: "PATCH", body: { body: nextBody } });
@@ -7809,14 +7820,14 @@ function renderActivePr() {
   renderHeaderPrActions(activePrData, ms, drafts);
 
   const convItemsHtml = [
-    ...issueComments.map(c => `<div class="thread-comment">
+    ...issueComments.map(c => `<div class="thread-comment" data-comment-kind="issue_comment" data-comment-id="${esc(String(c.id ?? ""))}">
       <div class="row" style="justify-content:space-between; gap:8px;">
         <div style="font-size:16px; color:var(--muted);"><strong>@${esc(c.author)}</strong> · ${esc(shortDate(c.created_at))}</div>
-        ${renderCommentEditBtn("issue_comment", c.id, "conv")}
+        <div style="display:flex; gap:4px;">${renderCommentEditBtn("issue_comment", c.id, "conv")}${renderCommentDeleteBtn("issue_comment", c.id, "conv")}</div>
       </div>
       ${renderEditableCommentBody("issue_comment", c.id, c.body, "conv")}
     </div>`),
-    ...reviews.filter(r => (r.body || "").trim()).map(r => `<div class="thread-comment">
+    ...reviews.filter(r => (r.body || "").trim()).map(r => `<div class="thread-comment" data-comment-kind="review_summary" data-comment-id="${esc(String(r.id ?? ""))}">
       <div class="row" style="justify-content:space-between; gap:8px;">
         <div style="font-size:16px; color:var(--muted);"><strong>@${esc(r.author)}</strong> <span class="pill" style="padding:0 6px;">${esc(r.state)}</span> · ${esc(shortDate(r.submitted_at))}</div>
         ${r.id ? renderCommentEditBtn("review_summary", r.id, "conv") : ""}
@@ -7831,7 +7842,7 @@ function renderActivePr() {
           <span style="font-size:16px; font-weight:600; color:var(--amber);">Pending Review Comments (${drafts.length}):</span>
           <button id="submitPendingReviewTopBtn" class="small primary submit-pending-review-btn" onclick="submitPendingReview()">Submit Pending Review (${drafts.length})</button>
         </div>
-        ${drafts.map((d, di) => `<div class="draft-chip">
+        ${drafts.map((d, di) => `<div class="draft-chip" data-draft-id="${esc(String(d.draft_id || di))}" onclick="if(!event.target.closest('button,a,input,textarea,select')) selectActivePrCommentEl(this)">
           <div style="min-width:0; flex:1;">
             <div class="row" style="gap:6px;">
               <span class="pill pill-amber pending-badge" style="padding:0 6px;">Pending</span>
@@ -8064,10 +8075,10 @@ function renderThreadHtml(item) {
     ? `<button class="small" title="${t.is_resolved ? 'Unresolve' : 'Resolve'} thread (Alt+S)" onclick="event.preventDefault(); event.stopPropagation(); toggleResolveThreadIdx(${tk})">${resolveLabel}</button>`
     : "";
   const commentsHtml = (t.comments || []).map(c => `
-    <div class="thread-comment">
+    <div class="thread-comment" data-comment-kind="review_comment" data-comment-id="${esc(String(c.id ?? ""))}">
       <div class="row" style="justify-content:space-between; gap:8px;">
         <div style="font-size:15px; color:var(--muted);"><strong>@${esc(c.author)}</strong> · ${esc(shortDate(c.created_at))}</div>
-        ${c.id ? renderCommentEditBtn("review_comment", c.id, "inline") : ""}
+        ${c.id ? `<div style="display:flex; gap:4px;">${renderCommentEditBtn("review_comment", c.id, "inline")}${renderCommentDeleteBtn("review_comment", c.id, "inline")}</div>` : ""}
       </div>
       ${c.id ? renderEditableCommentBody("review_comment", c.id, c.body, "inline") : `<div class="comment-body">${formatCommentBody(c.body)}</div>`}
     </div>`).join("");
@@ -8215,7 +8226,7 @@ function renderDraftThreadHtml(item) {
   const totalDrafts = (activePrData?.pending_drafts || []).length;
   const locText = `${esc((d.side || "RIGHT").toUpperCase())} L${d.start_line ? `${d.start_line}-` : ""}${d.line ?? "?"}`;
   const draftId = String(d.draft_id || "");
-  return `<div class="thread-box pending-draft" data-draft-id="${esc(draftId)}">
+  return `<div class="thread-box pending-draft" data-draft-id="${esc(draftId)}" onclick="if(!event.target.closest('button,a,input,textarea,select')) selectActivePrCommentEl(this)">
     <div class="row" style="justify-content:space-between; gap:8px;">
       <div class="row" style="gap:6px;">
         <span class="pill pill-amber pending-badge" style="padding:0 7px;">Pending</span>
@@ -8480,10 +8491,22 @@ function getNavigablePrComments() {
     ? document.getElementById("prContainer")
     : null;
   if (!root || typeof root.querySelectorAll !== "function") return out;
-  for (const el of root.querySelectorAll(".thread-box, .thread-comment")) {
+  const visibleInlineDraftIds = new Set();
+  for (const dEl of root.querySelectorAll(".pending-draft[data-draft-id]")) {
+    if (!dEl) continue;
+    if (typeof dEl.closest === "function" && dEl.closest(".file-card.collapsed .file-card-body")) continue;
+    const did = dEl.dataset?.draftId ?? (typeof dEl.getAttribute === "function" ? dEl.getAttribute("data-draft-id") : "");
+    if (did) visibleInlineDraftIds.add(String(did));
+  }
+  for (const el of root.querySelectorAll(".thread-box, .thread-comment, .draft-chip")) {
     if (!el) continue;
     const isThreadBox = Boolean(el.classList && el.classList.contains("thread-box"));
-    if (!isThreadBox && typeof el.closest === "function" && el.closest(".thread-box")) {
+    const isDraftChip = Boolean(el.classList && el.classList.contains("draft-chip"));
+    if (isDraftChip) {
+      const did = el.dataset?.draftId ?? (typeof el.getAttribute === "function" ? el.getAttribute("data-draft-id") : "");
+      if (did && visibleInlineDraftIds.has(String(did))) continue;
+    }
+    if (!isThreadBox && !isDraftChip && typeof el.closest === "function" && el.closest(".thread-box")) {
       continue;
     }
     if (typeof el.closest === "function") {
@@ -8624,10 +8647,10 @@ function cyclePrComments(step = 1, { unresolvedOnly = false } = {}) {
     chosen.scrollIntoView({ block: "center" });
   }
   const isRes = Boolean(chosen.classList && chosen.classList.contains("resolved"));
-  const isPend = Boolean(chosen.classList && chosen.classList.contains("pending-draft"));
+  const isPend = Boolean(chosen.classList && (chosen.classList.contains("pending-draft") || chosen.classList.contains("draft-chip")));
   const kindLabel = unresolvedOnly
-    ? (isPend ? "Unresolved pending comment" : "Unresolved comment")
-    : (isPend ? "Pending comment" : (isRes ? `Comment (Resolved${chosen.open ? "" : " — collapsed"})` : "Comment"));
+    ? (isPend ? "Draft comment" : "Unresolved comment")
+    : (isPend ? "Draft comment" : (isRes ? `Comment (Resolved${chosen.open ? "" : " — collapsed"})` : "Comment"));
   setStatus(`${kindLabel} ${nextIdx + 1} / ${items.length}`, 2200);
   return chosen;
 }
@@ -9094,17 +9117,24 @@ async function postInlineComposer() {
   showError("");
   setStatus("Posting inline comment...");
   let ok = false;
+  const targetPrKey = { owner: activePrKey.owner, repo: activePrKey.repo, number: activePrKey.number };
   try {
-    const { owner, repo, number } = activePrKey;
+    const { owner, repo, number } = targetPrKey;
     const data = await apiJson(
       `/api/pr/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${number}/inline_comment`,
       { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(bodyObj) },
       "Failed to submit inline comment"
     );
-    openComposer = null;
-    activePrData = data.pr;
-    renderActivePr();
-    setStatus("Comment posted", 2500);
+    if (_prKeyEquals(activePrKey, targetPrKey)) {
+      openComposer = null;
+      prDetailReqSeq += 1;
+      activePrData = data.pr;
+      renderActivePr();
+      setStatus("Comment posted", 2500);
+    } else {
+      if (data?.pr) syncPrSummaryListAfterUpdate(data.pr, { skipRemoval: true, rerenderSidebar: true });
+      setStatus(`Comment posted on ${repo}#${number}`, 3000);
+    }
     ok = true;
   } catch (e) {
     showError(e.message);
@@ -9132,31 +9162,36 @@ async function queueInlineDraft() {
   if (!_beginSubmission(key, sig)) return;
   showError("");
   let ok = false;
+  const targetPrKey = { owner: activePrKey.owner, repo: activePrKey.repo, number: activePrKey.number };
   try {
-    const { owner, repo, number } = activePrKey;
+    const { owner, repo, number } = targetPrKey;
     const data = await apiJson(
       `/api/pr/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${number}/draft_comment`,
       { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(bodyObj) },
       "Failed to add draft comment"
     );
-    openComposer = null;
-    activePrData.pending_drafts = data.pending_drafts || [];
-    const createdId = data.draft?.draft_id || activePrData.pending_drafts[activePrData.pending_drafts.length - 1]?.draft_id || "";
-    const pane = typeof document !== "undefined" ? document.getElementById("mainPane") : null;
-    const prevTop = pane ? pane.scrollTop : null;
-    renderActivePr();
-    const draftEl = (createdId && typeof document !== "undefined" && typeof document.querySelector === "function")
-      ? document.querySelector(`#filesDiffContainer .pending-draft[data-draft-id="${(typeof CSS !== "undefined" && CSS && typeof CSS.escape === "function") ? CSS.escape(createdId) : createdId}"]`)
-      : null;
-    if (draftEl && typeof draftEl.scrollIntoView === "function") {
-      draftEl.scrollIntoView({ block: "center" });
-    } else if (selectedDiffRowKey) {
-      const selMeta = renderedDiffRows.find(r => r.rowKey === selectedDiffRowKey);
-      const selEl = selMeta ? document.getElementById(selMeta.domId) : null;
-      if (selEl && typeof selEl.scrollIntoView === "function") selEl.scrollIntoView({ block: "center" });
-      else if (pane && prevTop != null) pane.scrollTop = prevTop;
+    if (_prKeyEquals(activePrKey, targetPrKey) && activePrData) {
+      openComposer = null;
+      activePrData.pending_drafts = data.pending_drafts || [];
+      const createdId = data.draft?.draft_id || activePrData.pending_drafts[activePrData.pending_drafts.length - 1]?.draft_id || "";
+      const pane = typeof document !== "undefined" ? document.getElementById("mainPane") : null;
+      const prevTop = pane ? pane.scrollTop : null;
+      renderActivePr();
+      const draftEl = (createdId && typeof document !== "undefined" && typeof document.querySelector === "function")
+        ? document.querySelector(`#filesDiffContainer .pending-draft[data-draft-id="${(typeof CSS !== "undefined" && CSS && typeof CSS.escape === "function") ? CSS.escape(createdId) : createdId}"]`)
+        : null;
+      if (draftEl && typeof draftEl.scrollIntoView === "function") {
+        draftEl.scrollIntoView({ block: "center" });
+      } else if (selectedDiffRowKey) {
+        const selMeta = renderedDiffRows.find(r => r.rowKey === selectedDiffRowKey);
+        const selEl = selMeta ? document.getElementById(selMeta.domId) : null;
+        if (selEl && typeof selEl.scrollIntoView === "function") selEl.scrollIntoView({ block: "center" });
+        else if (pane && prevTop != null) pane.scrollTop = prevTop;
+      }
+      setStatus("Added pending review comment", 2500);
+    } else {
+      setStatus(`Added pending review comment on ${repo}#${number}`, 3000);
     }
-    setStatus("Added pending review comment", 2500);
     ok = true;
   } catch (e) {
     showError(e.message);
@@ -9172,19 +9207,24 @@ async function deleteDraftById(draftId, fallbackIdx = -1) {
   const draft = (draftId ? list.find(d => String(d.draft_id) === String(draftId)) : null) || list[fallbackIdx];
   if (!draft) return;
   showError("");
+  const targetPrKey = { owner: activePrKey.owner, repo: activePrKey.repo, number: activePrKey.number };
   try {
-    const { owner, repo, number } = activePrKey;
+    const { owner, repo, number } = targetPrKey;
     const data = await apiJson(
       `/api/pr/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${number}/draft_comment/${encodeURIComponent(draft.draft_id)}`,
       { method: "DELETE" },
       "Failed to remove draft"
     );
-    const pane = typeof document !== "undefined" ? document.getElementById("mainPane") : null;
-    const prevTop = pane ? pane.scrollTop : null;
-    activePrData.pending_drafts = data.pending_drafts || [];
-    renderActivePr();
-    if (pane && prevTop != null) pane.scrollTop = prevTop;
-    setStatus("Removed pending review comment", 2000);
+    if (_prKeyEquals(activePrKey, targetPrKey) && activePrData) {
+      const pane = typeof document !== "undefined" ? document.getElementById("mainPane") : null;
+      const prevTop = pane ? pane.scrollTop : null;
+      activePrData.pending_drafts = data.pending_drafts || [];
+      renderActivePr();
+      if (pane && prevTop != null) pane.scrollTop = prevTop;
+      setStatus("Removed pending review comment", 2000);
+    } else {
+      setStatus(`Removed pending review comment on ${repo}#${number}`, 2500);
+    }
   } catch (e) {
     showError(e.message);
   }
@@ -9264,6 +9304,7 @@ function renderEditableCommentBody(kind, id, rawBody, surface = "inline") {
   ) {
     return `<div class="inline-composer comment-edit-box" style="margin-top:4px;">
       <textarea id="commentEditInput" class="reply-input" rows="3" style="width:100%;" placeholder="Edit comment (Shift+Enter for newline, Enter or Ctrl+Enter to save, Esc to cancel)..." oninput="if(activeCommentEdit) activeCommentEdit.body=this.value" onkeydown="if(event.key==='Enter'&&!event.shiftKey&&!event.altKey&&!event.metaKey){event.preventDefault(); event.stopPropagation(); saveEditComment();}else if(event.key==='Escape'){event.preventDefault(); event.stopPropagation(); cancelEditComment();}">${esc(activeCommentEdit.body)}</textarea>
+      <div id="commentEditError" class="comment-edit-error" style="display:none; color:var(--red); font-size:14px;"></div>
       <div class="row" style="justify-content:flex-end; gap:6px;">
         <button class="small" type="button" onclick="cancelEditComment()">Cancel</button>
         <button id="saveCommentEditBtn" class="small primary" type="button" onclick="saveEditComment()">Save</button>
@@ -9277,22 +9318,122 @@ function renderCommentEditBtn(kind, id, surface = "inline") {
   return `<button class="small comment-edit-btn" type="button" title="Edit comment" style="padding:1px 7px; font-size:14px;" onclick="startEditComment(${esc(JSON.stringify(kind))}, ${esc(JSON.stringify(String(id)))}, ${esc(JSON.stringify(surface))})">✎ Edit</button>`;
 }
 
+const _COMMENT_DELETE_ENDPOINTS = {
+  review_comment: (owner, repo, num, id) => `/api/pr/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${num}/review_comment/${encodeURIComponent(id)}`,
+  issue_comment: (owner, repo, num, id) => `/api/pr/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${num}/issue_comment/${encodeURIComponent(id)}`,
+};
+
+function renderCommentDeleteBtn(kind, id, surface = "inline") {
+  if (!_COMMENT_DELETE_ENDPOINTS[kind]) return "";
+  return `<button class="small danger comment-delete-btn" type="button" title="Delete this comment on GitHub (Ctrl+Alt+D deletes the selected comment)" style="padding:1px 7px; font-size:14px;" onclick="deleteCommentByKind(${esc(JSON.stringify(kind))}, ${esc(JSON.stringify(String(id)))})">✕ Delete</button>`;
+}
+
+async function deleteCommentByKind(kind, id) {
+  if (!activePrKey) return;
+  const builder = _COMMENT_DELETE_ENDPOINTS[kind];
+  if (!builder) return;
+  if (typeof window.confirm === "function" && !window.confirm("Delete this comment on GitHub? This cannot be undone.")) return;
+  const targetPrKey = { owner: activePrKey.owner, repo: activePrKey.repo, number: activePrKey.number };
+  const { owner, repo, number } = targetPrKey;
+  const qs = new URLSearchParams(getDiffOptions()).toString();
+  showError("");
+  setStatus("Deleting comment...");
+  try {
+    const data = await apiJson(
+      `${builder(owner, repo, number, id)}?${qs}`,
+      { method: "DELETE" },
+      "Failed to delete comment"
+    );
+    if (_prKeyEquals(activePrKey, targetPrKey)) {
+      if (data.pr) {
+        prDetailReqSeq += 1;
+        activePrData = data.pr;
+      }
+      _rerenderPrPreservingScroll();
+      setStatus("Deleted comment", 2500);
+    } else {
+      if (data?.pr) syncPrSummaryListAfterUpdate(data.pr, { skipRemoval: true, rerenderSidebar: true });
+      setStatus(`Deleted comment on ${repo}#${number}`, 3000);
+    }
+  } catch (e) {
+    showError(e.message);
+    setStatus("");
+  }
+}
+
+function deleteSelectedPrComment() {
+  const activeEl = typeof document !== "undefined" ? document.activeElement : null;
+  const focusedComment = (activeEl && typeof activeEl.closest === "function") ? activeEl.closest(".thread-comment[data-comment-id]") : null;
+  const commentEl = focusedComment
+    || ((_activePrCommentEl && _activePrCommentEl.classList && _activePrCommentEl.classList.contains("thread-comment") && (_activePrCommentEl.isConnected === undefined || _activePrCommentEl.isConnected)) ? _activePrCommentEl : null);
+  if (commentEl) {
+    const kind = commentEl.dataset?.commentKind;
+    const cid = commentEl.dataset?.commentId;
+    if (!kind || !cid) {
+      setStatus("This comment cannot be deleted.", 2200);
+      return false;
+    }
+    if (!_COMMENT_DELETE_ENDPOINTS[kind]) {
+      setStatus("Review summaries cannot be deleted — edit instead.", 2200);
+      return false;
+    }
+    return deleteCommentByKind(kind, cid);
+  }
+  const box = resolveSelectedPrCommentBox();
+  if (!box) {
+    if (_activePrCommentEl && _activePrCommentEl.classList && _activePrCommentEl.classList.contains("draft-chip")) {
+      const did = _activePrCommentEl.dataset?.draftId ?? (typeof _activePrCommentEl.getAttribute === "function" ? _activePrCommentEl.getAttribute("data-draft-id") : "");
+      if (did) return deleteDraftById(did);
+    }
+    setStatus("No comment selected — use Comments ◀/▶ (Ctrl+D) first.", 2200);
+    return false;
+  }
+  if (box.classList && box.classList.contains("pending-draft")) {
+    return deleteDraftById(box.dataset?.draftId || "");
+  }
+  const tk = _getThreadIdxForBox(box);
+  const t = tk >= 0 ? threadRegistry[tk] : null;
+  const first = (t?.comments || []).find(c => c && c.id);
+  if (!first) {
+    setStatus("Selected thread has no deletable comment.", 2200);
+    return false;
+  }
+  selectActivePrCommentEl(box);
+  return deleteCommentByKind("review_comment", String(first.id));
+}
+
 async function saveEditComment() {
   if (!activePrKey || !activeCommentEdit) return;
   const inp = typeof document !== "undefined" ? document.getElementById("commentEditInput") : null;
+  const errEl = typeof document !== "undefined" ? document.getElementById("commentEditError") : null;
+  const saveBtn = typeof document !== "undefined" ? document.getElementById("saveCommentEditBtn") : null;
+  const showInlineErr = (msg) => {
+    if (errEl) {
+      errEl.textContent = msg || "";
+      if (errEl.style) errEl.style.display = msg ? "block" : "none";
+    }
+  };
   const rawBody = inp ? inp.value : activeCommentEdit.body;
   const body = String(rawBody || "").trim();
   if (!body) {
+    showInlineErr("Comment body cannot be empty.");
     showError("Comment body cannot be empty.");
     return;
   }
   const builder = _COMMENT_EDIT_ENDPOINTS[activeCommentEdit.kind];
   if (!builder) return;
   const kind = activeCommentEdit.kind;
-  const { owner, repo, number } = activePrKey;
-  const [url, method] = builder(owner, repo, number, activeCommentEdit.id);
+  const editId = activeCommentEdit.id;
+  const targetPrKey = { owner: activePrKey.owner, repo: activePrKey.repo, number: activePrKey.number };
+  const { owner, repo, number } = targetPrKey;
+  const [url, method] = builder(owner, repo, number, editId);
+  showInlineErr("");
   showError("");
   setStatus("Saving comment edit...");
+  if (saveBtn) {
+    saveBtn.disabled = true;
+    if (saveBtn.textContent != null) saveBtn.textContent = "Saving...";
+  }
   try {
     const payload = kind === "draft" ? { body } : { body, ...getDiffOptions() };
     const data = await apiJson(
@@ -9300,17 +9441,31 @@ async function saveEditComment() {
       { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) },
       "Failed to update comment"
     );
-    activeCommentEdit = null;
-    if (kind === "draft") {
-      activePrData.pending_drafts = data.pending_drafts || [];
-    } else if (data.pr) {
-      activePrData = data.pr;
+    if (_prKeyEquals(activePrKey, targetPrKey)) {
+      activeCommentEdit = null;
+      if (kind === "draft") {
+        if (activePrData) activePrData.pending_drafts = data.pending_drafts || [];
+      } else if (data.pr) {
+        prDetailReqSeq += 1;
+        activePrData = data.pr;
+      }
+      _rerenderPrPreservingScroll();
+      setStatus(kind === "draft" ? "Updated pending comment" : "Updated comment", 2500);
+    } else {
+      if (data?.pr) syncPrSummaryListAfterUpdate(data.pr, { skipRemoval: true, rerenderSidebar: true });
+      setStatus(`${kind === "draft" ? "Updated pending comment" : "Updated comment"} on ${repo}#${number}`, 3000);
     }
-    _rerenderPrPreservingScroll();
-    setStatus(kind === "draft" ? "Updated pending comment" : "Updated comment", 2500);
   } catch (e) {
+    if (_prKeyEquals(activePrKey, targetPrKey)) {
+      showInlineErr(e.message);
+    }
     showError(e.message);
     setStatus("");
+  } finally {
+    if (saveBtn && (saveBtn.isConnected === undefined || saveBtn.isConnected)) {
+      saveBtn.disabled = false;
+      if (saveBtn.textContent != null) saveBtn.textContent = "Save";
+    }
   }
 }
 
@@ -9398,16 +9553,23 @@ async function submitReplyIdx(tk) {
   showError("");
   setStatus("Submitting reply...");
   let ok = false;
+  const targetPrKey = { owner: activePrKey.owner, repo: activePrKey.repo, number: activePrKey.number };
   try {
-    const { owner, repo, number } = activePrKey;
+    const { owner, repo, number } = targetPrKey;
     const data = await apiJson(
       `/api/pr/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${number}/reply`,
       { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ comment_id: rootCommentId, body, ...getDiffOptions() }) },
       "Failed to post reply"
     );
-    activePrData = data.pr;
-    renderActivePr();
-    setStatus("Reply posted", 2500);
+    if (_prKeyEquals(activePrKey, targetPrKey)) {
+      prDetailReqSeq += 1;
+      activePrData = data.pr;
+      renderActivePr();
+      setStatus("Reply posted", 2500);
+    } else {
+      if (data?.pr) syncPrSummaryListAfterUpdate(data.pr, { skipRemoval: true, rerenderSidebar: true });
+      setStatus(`Reply posted on ${repo}#${number}`, 3000);
+    }
     ok = true;
   } catch (e) {
     showError(e.message);
@@ -9427,19 +9589,26 @@ async function submitIssueComment() {
   showError("");
   setStatus("Posting PR comment...");
   let ok = false;
+  const targetPrKey = { owner: activePrKey.owner, repo: activePrKey.repo, number: activePrKey.number };
   try {
-    const { owner, repo, number } = activePrKey;
+    const { owner, repo, number } = targetPrKey;
     const data = await apiJson(
       `/api/pr/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${number}/issue_comment`,
       { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ body, ...getDiffOptions() }) },
       "Failed to post comment"
     );
-    prReviewDraftText = "";
-    const inp = document.getElementById("prReviewBody");
-    if (inp) inp.value = "";
-    activePrData = data.pr;
-    renderActivePr();
-    setStatus("Comment posted", 2500);
+    if (_prKeyEquals(activePrKey, targetPrKey)) {
+      prReviewDraftText = "";
+      const inp = document.getElementById("prReviewBody");
+      if (inp) inp.value = "";
+      prDetailReqSeq += 1;
+      activePrData = data.pr;
+      renderActivePr();
+      setStatus("Comment posted", 2500);
+    } else {
+      if (data?.pr) syncPrSummaryListAfterUpdate(data.pr, { skipRemoval: true, rerenderSidebar: true });
+      setStatus(`Comment posted on ${repo}#${number}`, 3000);
+    }
     ok = true;
   } catch (e) {
     showError(e.message);
@@ -9459,19 +9628,26 @@ async function submitFullReview(eventType) {
   showError("");
   setStatus(`Submitting ${eventType} review...`);
   let ok = false;
+  const targetPrKey = { owner: activePrKey.owner, repo: activePrKey.repo, number: activePrKey.number };
   try {
-    const { owner, repo, number } = activePrKey;
+    const { owner, repo, number } = targetPrKey;
     const data = await apiJson(
       `/api/pr/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${number}/review`,
       { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ event: eventType, body, include_drafts: true, ...getDiffOptions() }) },
       "Failed to submit review"
     );
-    prReviewDraftText = "";
-    const inp = document.getElementById("prReviewBody");
-    if (inp) inp.value = "";
-    activePrData = data.pr;
-    renderActivePr();
-    setStatus(`Review (${eventType}) submitted`, 2500);
+    if (_prKeyEquals(activePrKey, targetPrKey)) {
+      prReviewDraftText = "";
+      const inp = document.getElementById("prReviewBody");
+      if (inp) inp.value = "";
+      prDetailReqSeq += 1;
+      activePrData = data.pr;
+      renderActivePr();
+      setStatus(`Review (${eventType}) submitted`, 2500);
+    } else {
+      if (data?.pr) syncPrSummaryListAfterUpdate(data.pr, { skipRemoval: true, rerenderSidebar: true });
+      setStatus(`Review (${eventType}) submitted on ${repo}#${number}`, 3000);
+    }
     ok = true;
   } catch (e) {
     showError(e.message);
@@ -9868,7 +10044,8 @@ function syncPrSummaryListAfterUpdate(detail, { skipRemoval = false, rerenderSid
 
 async function setActivePrState(nextState) {
   if (!activePrKey || !activePrData) return;
-  const { owner, repo, number } = activePrKey;
+  const targetPrKey = { owner: activePrKey.owner, repo: activePrKey.repo, number: activePrKey.number };
+  const { owner, repo, number } = targetPrKey;
   const verb = nextState === "closed" ? "Close" : "Reopen";
   if (typeof window.confirm === "function" && !window.confirm(`${verb} ${repo}#${number}?`)) {
     return;
@@ -9881,10 +10058,13 @@ async function setActivePrState(nextState) {
       { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ state: nextState, ...getDiffOptions() }) },
       `Failed to ${verb.toLowerCase()} PR`
     );
-    activePrData = data.pr;
     syncPrSummaryListAfterUpdate(data.pr);
     applyPrFilters();
-    renderActivePr();
+    if (_prKeyEquals(activePrKey, targetPrKey)) {
+      prDetailReqSeq += 1;
+      activePrData = data.pr;
+      renderActivePr();
+    }
     setStatus(`${verb === "Close" ? "Closed" : "Reopened"} ${repo}#${number}`, 2500);
   } catch (e) {
     showError(e.message);
@@ -9906,7 +10086,8 @@ async function mergeActivePr() {
     showError(ms.disabledReason || "PR cannot be merged right now.");
     return;
   }
-  const { owner, repo, number } = activePrKey;
+  const targetPrKey = { owner: activePrKey.owner, repo: activePrKey.repo, number: activePrKey.number };
+  const { owner, repo, number } = targetPrKey;
   const methodEl = document.getElementById("mergeMethodSelect") || document.getElementById("headerMergeMethodSelect");
   const mergeMethod = (methodEl ? methodEl.value : selectedMergeMethod) || "merge";
   selectedMergeMethod = mergeMethod;
@@ -9929,10 +10110,13 @@ async function mergeActivePr() {
       },
       "Failed to merge PR"
     );
-    activePrData = data.pr;
     syncPrSummaryListAfterUpdate(data.pr);
     applyPrFilters();
-    renderActivePr();
+    if (_prKeyEquals(activePrKey, targetPrKey)) {
+      prDetailReqSeq += 1;
+      activePrData = data.pr;
+      renderActivePr();
+    }
     const pullNote = data.local_pull_scheduled ? " · local pull in ~1 min" : "";
     setStatus(`Merged ${repo}#${number} (${mergeMethod})${pullNote}`, 4000);
   } catch (e) {
@@ -9995,7 +10179,14 @@ document.addEventListener("keydown", (ev) => {
     return;
   }
 
-  // Alt+Shift+M Merge PR, Alt+Shift+C Close/Reopen PR, Alt+Shift+S Reply comment, Alt+Shift+Up/Down Sandhi jump; Alt+S Resolve/Unresolve selected comment; Alt+W Word/Char diff; Alt+O/C/M/L/0 filters; Alt+B Browser; Alt+1/2/3 review actions
+  // Ctrl+Alt+D deletes the focused/selected comment (draft removal for pending drafts)
+  if ((ev.key === "d" || ev.key === "D" || ev.code === "KeyD") && ev.ctrlKey && ev.altKey && !ev.metaKey && !ev.shiftKey) {
+    ev.preventDefault();
+    deleteSelectedPrComment();
+    return;
+  }
+
+  // Alt+Shift+M Merge PR, Alt+Shift+C Close/Reopen PR, Alt+Shift+S Reply comment, Alt+Shift+Up/Down Sandhi jump; Alt+S Resolve/Unresolve selected comment; Ctrl+Alt+D Delete selected comment; Alt+W Word/Char diff; Alt+O/C/M/L/0 filters; Alt+B Browser; Alt+1/2/3 review actions
   if (ev.altKey && !ev.ctrlKey && !ev.metaKey) {
     const ak = (ev.key || "").toLowerCase();
     const ac = ev.code || "";

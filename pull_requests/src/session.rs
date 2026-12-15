@@ -114,7 +114,26 @@ impl PRReviewSession {
         Ok(fetched)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub async fn get_pr(
+        &self,
+        owner: &str,
+        repo: &str,
+        number: i64,
+        refresh: bool,
+        char_diff_mode: &str,
+        normalize: &str,
+        ignore_punct: bool,
+    ) -> SessionResult<PullRequestDetail> {
+        let key: PrKey = (owner.to_string(), repo.to_string(), number);
+        let lock = self.pr_lock(&key);
+        let _guard = lock.lock().await;
+        self.get_pr_locked(owner, repo, number, refresh, char_diff_mode, normalize, ignore_punct)
+            .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn get_pr_locked(
         &self,
         owner: &str,
         repo: &str,
@@ -129,16 +148,6 @@ impl PRReviewSession {
             let n = normalize.trim().to_lowercase();
             if n.is_empty() { "none".to_string() } else { n }
         };
-        if !refresh {
-            let inner = self.inner.lock().unwrap();
-            if let Some(cached) = inner.pr_detail_cache.get(&key) {
-                if cached.char_diff_mode == char_diff_mode && cached.normalize == norm_clean && cached.ignore_punct == ignore_punct {
-                    return Ok(cached.clone());
-                }
-            }
-        }
-        let lock = self.pr_lock(&key);
-        let _guard = lock.lock().await;
         let cached_opt = {
             let inner = self.inner.lock().unwrap();
             inner.pr_detail_cache.get(&key).cloned()
@@ -250,12 +259,31 @@ impl PRReviewSession {
         normalize: &str,
         ignore_punct: bool,
     ) -> SessionResult<CommitFilesEntry> {
+        let key: PrKey = (owner.to_string(), repo.to_string(), number);
+        let lock = self.pr_lock(&key);
+        let _guard = lock.lock().await;
+        self.get_changelist_locked(owner, repo, number, sha, refresh, char_diff_mode, normalize, ignore_punct)
+            .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn get_changelist_locked(
+        &self,
+        owner: &str,
+        repo: &str,
+        number: i64,
+        sha: &str,
+        refresh: bool,
+        char_diff_mode: &str,
+        normalize: &str,
+        ignore_punct: bool,
+    ) -> SessionResult<CommitFilesEntry> {
         let clean_sha = sha.trim().to_string();
         let norm_clean = {
             let n = normalize.trim().to_lowercase();
             if n.is_empty() { "none".to_string() } else { n }
         };
-        let detail = self.get_pr(owner, repo, number, false, char_diff_mode, &norm_clean, ignore_punct).await?;
+        let detail = self.get_pr_locked(owner, repo, number, false, char_diff_mode, &norm_clean, ignore_punct).await?;
         if clean_sha.is_empty() {
             return Ok(CommitFilesEntry {
                 sha: String::new(),
@@ -267,9 +295,6 @@ impl PRReviewSession {
                 files: detail.files.clone(),
             });
         }
-        let key: PrKey = (owner.to_string(), repo.to_string(), number);
-        let lock = self.pr_lock(&key);
-        let _guard = lock.lock().await;
         let ck: CommitKey = (owner.to_string(), repo.to_string(), number, clean_sha.clone());
         let cached_opt = {
             let inner = self.inner.lock().unwrap();
@@ -325,9 +350,9 @@ impl PRReviewSession {
         let _guard = lock.lock().await;
         if !clean_sha.is_empty() {
             let mut cl = self
-                .get_changelist(owner, repo, number, &clean_sha, false, char_diff_mode, normalize, ignore_punct)
+                .get_changelist_locked(owner, repo, number, &clean_sha, false, char_diff_mode, normalize, ignore_punct)
                 .await?;
-            let detail = self.get_pr(owner, repo, number, false, char_diff_mode, normalize, ignore_punct).await?;
+            let detail = self.get_pr_locked(owner, repo, number, false, char_diff_mode, normalize, ignore_punct).await?;
             for idx in 0..cl.files.len() {
                 if cl.files[idx].filename == filename {
                     let f = cl.files[idx].clone();
@@ -365,7 +390,7 @@ impl PRReviewSession {
                 number
             )));
         }
-        let mut detail = self.get_pr(owner, repo, number, false, char_diff_mode, normalize, ignore_punct).await?;
+        let mut detail = self.get_pr_locked(owner, repo, number, false, char_diff_mode, normalize, ignore_punct).await?;
         for idx in 0..detail.files.len() {
             if detail.files[idx].filename == filename {
                 let f = detail.files[idx].clone();
@@ -485,9 +510,26 @@ impl PRReviewSession {
         normalize: &str,
         ignore_punct: bool,
     ) -> SessionResult<PullRequestDetail> {
-        let mut detail = self.get_pr(owner, repo, number, true, char_diff_mode, normalize, ignore_punct).await?;
+        let mut detail = self
+            .get_pr_locked(owner, repo, number, true, char_diff_mode, normalize, ignore_punct)
+            .await?;
         self.sync_list_cache_summary(&mut detail.summary);
         Ok(detail)
+    }
+
+    fn find_review_comment_node_id(&self, key: &PrKey, comment_id: i64) -> Option<String> {
+        let inner = self.inner.lock().unwrap();
+        let detail = inner.pr_detail_cache.get(key)?;
+        for t in &detail.review_threads {
+            for c in &t.comments {
+                if c.id == comment_id {
+                    if let Some(nid) = &c.node_id {
+                        return Some(nid.clone());
+                    }
+                }
+            }
+        }
+        None
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -577,7 +619,21 @@ impl PRReviewSession {
         let key: PrKey = (owner.to_string(), repo.to_string(), number);
         let lock = self.pr_lock(&key);
         let _guard = lock.lock().await;
-        let updated = self.client.update_review_comment(owner, repo, comment_id, body).await?;
+        let updated = match self.client.update_review_comment(owner, repo, comment_id, body).await {
+            Ok(v) => v,
+            Err(ClientError::Api { status: 404, .. }) => {
+                if let Some(nid) = self.find_review_comment_node_id(&key, comment_id) {
+                    self.client.update_review_comment_graphql(&nid, body).await?
+                } else {
+                    return Err(SessionError::Api(ClientError::Api {
+                        message: "GitHub API HTTP 404: Review comment not found".to_string(),
+                        status: 404,
+                        details: Value::Null,
+                    }));
+                }
+            }
+            Err(e) => return Err(e.into()),
+        };
         let detail = self.refresh_after_mutation(owner, repo, number, char_diff_mode, normalize, ignore_punct).await?;
         Ok((updated, detail))
     }
@@ -616,7 +672,21 @@ impl PRReviewSession {
         let key: PrKey = (owner.to_string(), repo.to_string(), number);
         let lock = self.pr_lock(&key);
         let _guard = lock.lock().await;
-        let deleted = self.client.delete_review_comment(owner, repo, comment_id).await?;
+        let deleted = match self.client.delete_review_comment(owner, repo, comment_id).await {
+            Ok(v) => v,
+            Err(ClientError::Api { status: 404, .. }) => {
+                if let Some(nid) = self.find_review_comment_node_id(&key, comment_id) {
+                    self.client.delete_review_comment_graphql(&nid).await?
+                } else {
+                    return Err(SessionError::Api(ClientError::Api {
+                        message: "GitHub API HTTP 404: Review comment not found".to_string(),
+                        status: 404,
+                        details: Value::Null,
+                    }));
+                }
+            }
+            Err(e) => return Err(e.into()),
+        };
         let detail = self.refresh_after_mutation(owner, repo, number, char_diff_mode, normalize, ignore_punct).await?;
         Ok((deleted, detail))
     }
@@ -791,5 +861,219 @@ impl PRReviewSession {
         let detail = self.refresh_after_mutation(owner, repo, number, char_diff_mode, normalize, ignore_punct).await?;
         self.prune_or_update_list_caches(&detail);
         Ok((merged, detail))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::transport::{Transport, TransportFuture, TransportRequest, TransportResponse};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::Duration;
+
+    struct SessionMockTransport {
+        issue_comments: Mutex<Vec<Value>>,
+        review_body: Mutex<String>,
+        fail_rest_patch_404: AtomicBool,
+        slow_issue_comment: AtomicBool,
+        entered_slow_save: Option<Arc<tokio::sync::Notify>>,
+        graphql_calls: Mutex<Vec<String>>,
+    }
+
+    impl SessionMockTransport {
+        fn new() -> Self {
+            Self {
+                issue_comments: Mutex::new(Vec::new()),
+                review_body: Mutex::new("initial review note".to_string()),
+                fail_rest_patch_404: AtomicBool::new(false),
+                slow_issue_comment: AtomicBool::new(false),
+                entered_slow_save: None,
+                graphql_calls: Mutex::new(Vec::new()),
+            }
+        }
+        fn resp(status: u16, v: Value) -> TransportResponse {
+            TransportResponse {
+                status,
+                text: if status == 204 { String::new() } else { v.to_string() },
+                headers: Vec::new(),
+            }
+        }
+    }
+
+    impl Transport for SessionMockTransport {
+        fn execute<'a>(&'a self, req: TransportRequest) -> TransportFuture<'a> {
+            Box::pin(async move {
+                let url = req.url.as_str();
+                let method = req.method.as_str();
+                if method == "POST" && url.ends_with("/issues/1/comments") {
+                    if self.slow_issue_comment.load(Ordering::SeqCst) {
+                        if let Some(n) = &self.entered_slow_save {
+                            n.notify_one();
+                        }
+                        tokio::time::sleep(Duration::from_millis(80)).await;
+                    }
+                    let body = req.body.as_ref().and_then(|b| b.get("body")).and_then(|v| v.as_str()).unwrap_or("").to_string();
+                    let mut list = self.issue_comments.lock().unwrap();
+                    let item = json!({
+                        "id": 500 + list.len() as i64,
+                        "user": {"login": "vvasuki"},
+                        "body": body,
+                        "created_at": "2026-12-15T00:00:00Z",
+                        "updated_at": "2026-12-15T00:00:00Z",
+                        "html_url": "https://github.com/o/r/pull/1#issuecomment-500"
+                    });
+                    list.push(item.clone());
+                    return Ok(Self::resp(201, item));
+                }
+                if method == "PATCH" && url.contains("/pulls/comments/") {
+                    if self.fail_rest_patch_404.load(Ordering::SeqCst) {
+                        return Ok(Self::resp(404, json!({"message": "Not Found"})));
+                    }
+                    let body = req.body.as_ref().and_then(|b| b.get("body")).and_then(|v| v.as_str()).unwrap_or("").to_string();
+                    *self.review_body.lock().unwrap() = body.clone();
+                    return Ok(Self::resp(200, json!({"id": 901, "body": body})));
+                }
+                if method == "POST" && url.ends_with("/graphql") {
+                    let q = req.body.as_ref().and_then(|b| b.get("query")).and_then(|v| v.as_str()).unwrap_or("").to_string();
+                    self.graphql_calls.lock().unwrap().push(q.clone());
+                    if q.contains("updatePullRequestReviewComment") {
+                        let body = req.body.as_ref().and_then(|b| b.get("variables")).and_then(|v| v.get("body")).and_then(|v| v.as_str()).unwrap_or("").to_string();
+                        *self.review_body.lock().unwrap() = body.clone();
+                        return Ok(Self::resp(200, json!({"data": {"updatePullRequestReviewComment": {"pullRequestReviewComment": {"id": "PRRC_901", "databaseId": 901, "body": body, "updatedAt": "2026-12-15T00:01:00Z"}}}})));
+                    }
+                    if q.contains("reviewThreads") {
+                        let rbody = self.review_body.lock().unwrap().clone();
+                        return Ok(Self::resp(200, json!({"data": {"repository": {"pullRequest": {
+                            "merged": false, "mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN", "reviewDecision": null,
+                            "reviews": {"nodes": []},
+                            "reviewThreads": {"pageInfo": {"hasNextPage": false, "endCursor": null}, "nodes": [
+                                {
+                                    "id": "PRRT_1", "isResolved": false, "isOutdated": false, "path": "a.md", "line": 1, "originalLine": 1, "diffSide": "RIGHT",
+                                    "comments": {"nodes": [{"id": "PRRC_901", "databaseId": 901, "body": rbody, "createdAt": "2026-12-15T00:00:00Z", "updatedAt": "", "url": "", "author": {"login": "vvasuki"}, "replyTo": null}]}
+                                }
+                            ]}
+                        }}}})));
+                    }
+                    return Ok(Self::resp(200, json!({"data": {}})));
+                }
+                if method == "GET" && url.ends_with("/pulls/1") {
+                    return Ok(Self::resp(200, json!({
+                        "number": 1, "title": "PR 1", "html_url": "https://github.com/o/r/pull/1",
+                        "state": "open", "draft": false, "user": {"login": "vvasuki"},
+                        "created_at": "2026-12-15T00:00:00Z", "updated_at": "2026-12-15T00:00:00Z", "body": "",
+                        "base": {"ref": "main", "sha": "base1"}, "head": {"ref": "feat", "sha": "head1", "repo": {"full_name": "o/r"}},
+                        "additions": 1, "deletions": 0, "changed_files": 1, "commits": 0, "mergeable": true, "mergeable_state": "clean"
+                    })));
+                }
+                if method == "GET" && url.ends_with("/pulls/1/files") {
+                    return Ok(Self::resp(200, json!([
+                        {"filename": "a.md", "status": "modified", "additions": 1, "deletions": 0, "changes": 1, "patch": "@@ -1,1 +1,1 @@\n-old\n+new"}
+                    ])));
+                }
+                if method == "GET" && url.ends_with("/issues/1/comments") {
+                    let list = self.issue_comments.lock().unwrap().clone();
+                    return Ok(Self::resp(200, Value::Array(list)));
+                }
+                if method == "GET" && url.ends_with("/pulls/1/commits") {
+                    return Ok(Self::resp(200, json!([])));
+                }
+                Ok(Self::resp(200, json!({})))
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn mutations_do_not_deadlock_and_refresh_cache() {
+        let tr = Arc::new(SessionMockTransport::new());
+        let client = Arc::new(GitHubClient::with_transport(Some("tok".to_string()), tr));
+        let session = PRReviewSession::new(client, "o");
+
+        let (_created, detail) = tokio::time::timeout(
+            Duration::from_secs(2),
+            session.submit_issue_comment("o", "r", 1, "hello from pr 1", "word", "none", false),
+        )
+        .await
+        .expect("submit_issue_comment timed out (deadlock)")
+        .unwrap();
+        assert_eq!(detail.issue_comments.len(), 1);
+        assert_eq!(detail.issue_comments[0].body, "hello from pr 1");
+
+        let (_updated, edited) = tokio::time::timeout(
+            Duration::from_secs(2),
+            session.edit_review_comment("o", "r", 1, 901, "edited inline", "word", "none", false),
+        )
+        .await
+        .expect("edit_review_comment timed out (deadlock)")
+        .unwrap();
+        assert_eq!(edited.review_threads[0].comments[0].body, "edited inline");
+    }
+
+    #[tokio::test]
+    async fn concurrent_get_pr_waits_for_inflight_save_and_returns_saved_comment() {
+        let notify = Arc::new(tokio::sync::Notify::new());
+        let mut mock = SessionMockTransport::new();
+        mock.slow_issue_comment = AtomicBool::new(true);
+        mock.entered_slow_save = Some(notify.clone());
+        let tr = Arc::new(mock);
+        let client = Arc::new(GitHubClient::with_transport(Some("tok".to_string()), tr));
+        let session = Arc::new(PRReviewSession::new(client, "o"));
+
+        // Prime PR 1 cache before saving (as happens when viewing PR 1 in UI).
+        let initial = session.get_pr("o", "r", 1, false, "word", "none", false).await.unwrap();
+        assert!(initial.issue_comments.is_empty());
+
+        let s_save = session.clone();
+        let save_task = tokio::spawn(async move {
+            s_save
+                .submit_issue_comment("o", "r", 1, "typed before switching", "word", "none", false)
+                .await
+                .unwrap()
+        });
+
+        notify.notified().await;
+        // User switched away and back to PR 1 (refresh=false) while saving was in progress:
+        let reloaded = tokio::time::timeout(
+            Duration::from_secs(2),
+            session.get_pr("o", "r", 1, false, "word", "none", false),
+        )
+        .await
+        .expect("get_pr timed out")
+        .unwrap();
+        assert_eq!(reloaded.issue_comments.len(), 1);
+        assert_eq!(reloaded.issue_comments[0].body, "typed before switching");
+        save_task.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn edit_pending_review_comment_falls_back_to_graphql_on_404() {
+        let mock = SessionMockTransport::new();
+        mock.fail_rest_patch_404.store(true, Ordering::SeqCst);
+        let tr = Arc::new(mock);
+        let client = Arc::new(GitHubClient::with_transport(Some("tok".to_string()), tr.clone()));
+        let session = PRReviewSession::new(client, "o");
+
+        let primed = session.get_pr("o", "r", 1, false, "word", "none", false).await.unwrap();
+        assert_eq!(primed.review_threads[0].comments[0].node_id.as_deref(), Some("PRRC_901"));
+
+        let (_upd, detail) = session
+            .edit_review_comment("o", "r", 1, 901, "updated pending draft", "word", "none", false)
+            .await
+            .unwrap();
+        assert_eq!(detail.review_threads[0].comments[0].body, "updated pending draft");
+        assert!(tr.graphql_calls.lock().unwrap().iter().any(|q| q.contains("updatePullRequestReviewComment")));
+    }
+
+    #[test]
+    fn draft_add_update_and_delete_roundtrip() {
+        let tr = Arc::new(SessionMockTransport::new());
+        let client = Arc::new(GitHubClient::with_transport(Some("tok".to_string()), tr));
+        let session = PRReviewSession::new(client, "o");
+        let added = session.add_draft("o", "r", 1, "a.md", 1, "RIGHT", "first draft", None, None).unwrap();
+        let did = added.get("draft_id").and_then(|v| v.as_str()).unwrap().to_string();
+        let updated = session.update_draft("o", "r", 1, &did, "edited draft").unwrap();
+        assert_eq!(updated.get("body").and_then(|v| v.as_str()), Some("edited draft"));
+        assert_eq!(session.get_drafts("o", "r", 1)[0].get("body").and_then(|v| v.as_str()), Some("edited draft"));
+        assert!(session.delete_draft("o", "r", 1, &did));
+        assert!(session.get_drafts("o", "r", 1).is_empty());
     }
 }
