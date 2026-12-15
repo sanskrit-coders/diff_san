@@ -393,7 +393,12 @@ fn pr_detail_payload(session: &PRReviewSession, detail: &PullRequestDetail) -> V
     v
 }
 
-fn pr_list_payload(owner: &str, state: &str, prs: &[crate::models::PullRequestSummary]) -> Value {
+fn pr_list_payload(
+    session: &PRReviewSession,
+    owner: &str,
+    state: &str,
+    prs: &[crate::models::PullRequestSummary],
+) -> Value {
     let mut repos: Vec<String> = prs.iter().map(|p| p.repo.clone()).filter(|r| !r.is_empty()).collect();
     repos.sort();
     repos.dedup();
@@ -402,7 +407,19 @@ fn pr_list_payload(owner: &str, state: &str, prs: &[crate::models::PullRequestSu
         "state": state,
         "total": prs.len(),
         "repos": repos,
-        "prs": prs,
+        "prs": prs
+            .iter()
+            .map(|p| {
+                let mut v = serde_json::to_value(p).unwrap_or(Value::Null);
+                if let Some(obj) = v.as_object_mut() {
+                    obj.insert(
+                        "pending_draft_count".to_string(),
+                        json!(session.get_drafts(&p.owner, &p.repo, p.number).len()),
+                    );
+                }
+                v
+            })
+            .collect::<Vec<_>>(),
     })
 }
 
@@ -464,7 +481,7 @@ async fn api_prs(State(store): State<Arc<AppStore>>, Query(q): Query<PrsQuery>) 
     let state = q.state.clone().unwrap_or_else(|| store.config.default_state.clone());
     let repo = q.repo.clone().unwrap_or_else(|| store.config.default_repo.clone());
     match store.session.list_prs(Some(&owner), &state, &repo, q.refresh, q.limit).await.into_api() {
-        Ok(prs) => Json(pr_list_payload(&owner, &state, &prs)).into_response(),
+        Ok(prs) => Json(pr_list_payload(&store.session, &owner, &state, &prs)).into_response(),
         Err(resp) => resp,
     }
 }
@@ -491,7 +508,7 @@ async fn api_refresh(State(store): State<Arc<AppStore>>, Json(req): Json<Refresh
         .into_api()
     {
         Ok((prs, active_detail)) => {
-            let mut out = pr_list_payload(&req.owner, &req.state, &prs);
+            let mut out = pr_list_payload(&store.session, &req.owner, &req.state, &prs);
             let active_val = active_detail
                 .as_ref()
                 .map(|d| pr_detail_payload(&store.session, d))

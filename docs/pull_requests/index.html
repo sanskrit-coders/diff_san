@@ -7156,6 +7156,20 @@ function getPrSummaryUnresolvedCount(p) {
   return 0;
 }
 
+function getPrSummaryPendingCount(p) {
+  if (!p) return 0;
+  if (
+    activePrData?.summary
+    && activePrData.summary.owner === p.owner
+    && activePrData.summary.repo === p.repo
+    && activePrData.summary.number === p.number
+    && Array.isArray(activePrData.pending_drafts)
+  ) {
+    return activePrData.pending_drafts.length;
+  }
+  return Number(p.pending_draft_count || 0) || 0;
+}
+
 function renderPrSidebar() {
   const countEl = document.getElementById("prCountLabel");
   if (countEl) countEl.textContent = filteredPrs.length;
@@ -7174,12 +7188,14 @@ function renderPrSidebar() {
         : "");
     const ms = mergeStatusInfo(p);
     const unresolvedCount = getPrSummaryUnresolvedCount(p);
+    const pendingCount = getPrSummaryPendingCount(p);
     return `<div class="pr-item ${isActive ? 'active' : ''}" onclick="openPrIdx(${idx})">
       <div class="pr-item-meta">
         <span class="mono" style="font-weight:700; color:var(--blue);">${esc(p.repo)}#${p.number}</span>
         ${ms.badgeHtml}
         ${decPill}
         ${unresolvedCount ? `<span class="pill" style="padding:0 5px;" title="${unresolvedCount} unresolved comment${unresolvedCount === 1 ? '' : 's'}">💬 ${unresolvedCount}</span>` : ""}
+        ${pendingCount ? `<span class="pill pill-amber" style="padding:0 5px;" title="${pendingCount} pending (draft) comment${pendingCount === 1 ? '' : 's'} not yet submitted">${pendingCount}P</span>` : ""}
         <span class="pr-item-actions">
           <button class="small pr-item-icon-btn pr-item-copy-url-btn" title="Copy PR URL (${esc(p.url || '')})" onclick="event.stopPropagation(); copyPrUrlIdx(${idx})">🔗</button>
           <button class="small pr-item-icon-btn pr-item-browser-btn" title="Open ${esc(p.repo)}#${p.number} in main browser" onclick="event.stopPropagation(); openPrInBrowserIdx(${idx})">🌐</button>
@@ -7812,6 +7828,7 @@ function renderActivePr() {
     : `${unresolvedCommentsCount} unresolved · ${totalCommentsCount} total comment${totalCommentsCount === 1 ? "" : "s"}`;
   if (s && Array.isArray(activePrData.review_threads)) {
     s.unresolved_comment_count = unresolvedCommentsCount;
+    s.pending_draft_count = (activePrData.pending_drafts || []).length;
     syncPrSummaryListAfterUpdate(activePrData, { skipRemoval: true, rerenderSidebar: true });
   }
   const prStateLower = String(s.state || "open").toLowerCase();
