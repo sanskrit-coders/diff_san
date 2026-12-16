@@ -2,6 +2,7 @@
 //! Rust port of `pull_requests_san/session.py`.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use serde_json::{json, Value};
@@ -50,6 +51,91 @@ struct SessionInner {
     commit_cache: HashMap<CommitKey, CommitFilesEntry>,
     pending_drafts: HashMap<PrKey, Vec<Value>>,
     next_draft_id: i64,
+    drafts_file: Option<PathBuf>,
+}
+
+fn is_one_pending_review_422(status: i64, message: &str) -> bool {
+    status == 422 && message.to_ascii_lowercase().contains("only have one pending review")
+}
+
+fn default_drafts_file() -> Option<PathBuf> {
+    #[cfg(test)]
+    {
+        return None;
+    }
+    #[cfg(not(test))]
+    {
+        let base = std::env::var_os("XDG_CACHE_HOME")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")));
+        base.map(|b| b.join("diff_san").join("pr_pending_drafts.json"))
+    }
+}
+
+fn parse_pr_key_str(s: &str) -> Option<PrKey> {
+    let (owner_repo, num_s) = s.rsplit_once('#')?;
+    let (owner, repo) = owner_repo.split_once('/')?;
+    let number = num_s.parse::<i64>().ok()?;
+    Some((owner.to_string(), repo.to_string(), number))
+}
+
+fn load_drafts_from_disk(path: &PathBuf) -> (HashMap<PrKey, Vec<Value>>, i64) {
+    let Ok(raw) = std::fs::read_to_string(path) else {
+        return (HashMap::new(), 1);
+    };
+    let Ok(v) = serde_json::from_str::<Value>(&raw) else {
+        return (HashMap::new(), 1);
+    };
+    let mut map: HashMap<PrKey, Vec<Value>> = HashMap::new();
+    let mut max_id = 0i64;
+    if let Some(obj) = v.get("drafts").and_then(|x| x.as_object()) {
+        for (k_str, arr_val) in obj {
+            let Some(k) = parse_pr_key_str(k_str) else { continue };
+            let Some(arr) = arr_val.as_array() else { continue };
+            if arr.is_empty() {
+                continue;
+            }
+            for item in arr {
+                if let Some(did) = item.get("draft_id").and_then(|x| x.as_str()) {
+                    if let Some(num) = did.strip_prefix("draft_").and_then(|s| s.parse::<i64>().ok()) {
+                        max_id = max_id.max(num);
+                    }
+                }
+            }
+            map.insert(k, arr.clone());
+        }
+    }
+    let next_id = v
+        .get("next_draft_id")
+        .and_then(|x| x.as_i64())
+        .unwrap_or(1)
+        .max(max_id + 1);
+    (map, next_id)
+}
+
+fn save_drafts_to_disk_locked(inner: &SessionInner) {
+    let Some(path) = &inner.drafts_file else { return };
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let mut drafts_obj = serde_json::Map::new();
+    for ((owner, repo, number), list) in &inner.pending_drafts {
+        if list.is_empty() {
+            continue;
+        }
+        drafts_obj.insert(format!("{}/{}#{}", owner, repo, number), Value::Array(list.clone()));
+    }
+    let payload = json!({
+        "next_draft_id": inner.next_draft_id,
+        "drafts": drafts_obj,
+    });
+    let tmp = path.with_extension("json.tmp");
+    if let Ok(text) = serde_json::to_string_pretty(&payload) {
+        if std::fs::write(&tmp, text).is_ok() {
+            let _ = std::fs::rename(&tmp, path);
+        }
+    }
 }
 
 pub struct PRReviewSession {
@@ -62,6 +148,14 @@ pub struct PRReviewSession {
 
 impl PRReviewSession {
     pub fn new(client: Arc<GitHubClient>, default_owner: &str) -> Self {
+        Self::with_drafts_file(client, default_owner, default_drafts_file())
+    }
+
+    pub fn with_drafts_file(client: Arc<GitHubClient>, default_owner: &str, drafts_file: Option<PathBuf>) -> Self {
+        let (pending_drafts, next_draft_id) = drafts_file
+            .as_ref()
+            .map(load_drafts_from_disk)
+            .unwrap_or_else(|| (HashMap::new(), 1));
         PRReviewSession {
             client,
             default_owner: normalize_owner(default_owner),
@@ -69,8 +163,9 @@ impl PRReviewSession {
                 pr_list_cache: HashMap::new(),
                 pr_detail_cache: HashMap::new(),
                 commit_cache: HashMap::new(),
-                pending_drafts: HashMap::new(),
-                next_draft_id: 1,
+                pending_drafts,
+                next_draft_id,
+                drafts_file,
             }),
             pr_locks_guard: Mutex::new(()),
             pr_locks: Mutex::new(HashMap::new()),
@@ -468,6 +563,7 @@ impl PRReviewSession {
             .entry((owner.to_string(), repo.to_string(), number))
             .or_default()
             .push(draft.clone());
+        save_drafts_to_disk_locked(&inner);
         Ok(draft)
     }
 
@@ -477,7 +573,11 @@ impl PRReviewSession {
         let Some(drafts) = inner.pending_drafts.get_mut(&key) else { return false };
         let before = drafts.len();
         drafts.retain(|d| d.get("draft_id").and_then(|v| v.as_str()) != Some(draft_id));
-        drafts.len() != before
+        let changed = drafts.len() != before;
+        if changed {
+            save_drafts_to_disk_locked(&inner);
+        }
+        changed
     }
 
     pub fn update_draft(&self, owner: &str, repo: &str, number: i64, draft_id: &str, body: &str) -> SessionResult<Value> {
@@ -487,13 +587,19 @@ impl PRReviewSession {
         }
         let key = (owner.to_string(), repo.to_string(), number);
         let mut inner = self.inner.lock().unwrap();
+        let mut updated_draft: Option<Value> = None;
         if let Some(drafts) = inner.pending_drafts.get_mut(&key) {
             for d in drafts.iter_mut() {
                 if d.get("draft_id").and_then(|v| v.as_str()) == Some(draft_id) {
                     d.as_object_mut().unwrap().insert("body".to_string(), json!(text));
-                    return Ok(d.clone());
+                    updated_draft = Some(d.clone());
+                    break;
                 }
             }
+        }
+        if let Some(d) = updated_draft {
+            save_drafts_to_disk_locked(&inner);
+            return Ok(d);
         }
         Err(SessionError::NotFound(format!(
             "Draft comment {} not found",
@@ -618,10 +724,36 @@ impl PRReviewSession {
             inner.pr_detail_cache.get(&key).map(|d| d.summary.head_sha.clone())
         };
         let effective_commit = commit_id.filter(|s| !s.is_empty()).map(|s| s.to_string()).or(cached_head);
-        let created = self
+        let created = match self
             .client
             .create_inline_comment(owner, repo, number, path, line, side, body, effective_commit.as_deref(), start_line, start_side)
-            .await?;
+            .await
+        {
+            Ok(v) => v,
+            Err(ClientError::Api { status: 422, ref message, .. })
+                if is_one_pending_review_422(422, message)
+                    || self.find_pending_review_node_id(&key).is_some() =>
+            {
+                let mut pending_node_id = self.find_pending_review_node_id(&key);
+                if pending_node_id.is_none() {
+                    let _ = self
+                        .get_pr_locked(owner, repo, number, true, char_diff_mode, normalize, ignore_punct)
+                        .await?;
+                    pending_node_id = self.find_pending_review_node_id(&key);
+                }
+                let Some(rid) = pending_node_id else {
+                    return Err(SessionError::Api(ClientError::Api {
+                        message: message.clone(),
+                        status: 422,
+                        details: Value::Null,
+                    }));
+                };
+                self.client
+                    .add_review_thread_graphql(&rid, path, line, side, body, start_line, start_side)
+                    .await?
+            }
+            Err(e) => return Err(e.into()),
+        };
         let detail = self.refresh_after_mutation(owner, repo, number, char_diff_mode, normalize, ignore_punct).await?;
         Ok((created, detail))
     }
@@ -655,9 +787,8 @@ impl PRReviewSession {
             Ok(v) => v,
             Err(ClientError::Api { status, ref message, .. })
                 if status == 404
-                    || (status == 422
-                        && (message.contains("only have one pending review")
-                            || self.find_pending_review_node_id(&key).is_some())) =>
+                    || is_one_pending_review_422(status, message)
+                    || (status == 422 && self.find_pending_review_node_id(&key).is_some()) =>
             {
                 let effective_tid = thread_id
                     .map(str::trim)
@@ -846,27 +977,165 @@ impl PRReviewSession {
         if let Some(extra) = extra_comments {
             combined.extend(extra.iter().cloned());
         }
+        if self.find_pending_review_id(&key).is_none() {
+            let has_cache = {
+                let inner = self.inner.lock().unwrap();
+                inner.pr_detail_cache.contains_key(&key)
+            };
+            if !has_cache {
+                let _ = self
+                    .get_pr_locked(owner, repo, number, false, char_diff_mode, normalize, ignore_punct)
+                    .await?;
+            }
+        }
         let created = if combined.is_empty() {
             if let Some(pending_rid) = self.find_pending_review_id(&key) {
                 self.client
                     .submit_pending_review(owner, repo, number, pending_rid, event, body)
                     .await?
             } else {
-                self.client
+                match self
+                    .client
                     .submit_review(owner, repo, number, event, body, Some(&combined), commit_id.as_deref())
-                    .await?
+                    .await
+                {
+                    Ok(v) => v,
+                    Err(ClientError::Api { status, ref message, .. })
+                        if is_one_pending_review_422(status, message) =>
+                    {
+                        let _ = self
+                            .get_pr_locked(owner, repo, number, true, char_diff_mode, normalize, ignore_punct)
+                            .await?;
+                        if let Some(pending_rid) = self.find_pending_review_id(&key) {
+                            self.client
+                                .submit_pending_review(owner, repo, number, pending_rid, event, body)
+                                .await?
+                        } else {
+                            return Err(SessionError::Api(ClientError::Api {
+                                message: message.clone(),
+                                status,
+                                details: Value::Null,
+                            }));
+                        }
+                    }
+                    Err(e) => return Err(e.into()),
+                }
             }
+        } else if let (Some(pending_rid), Some(pending_node_id)) =
+            (self.find_pending_review_id(&key), self.find_pending_review_node_id(&key))
+        {
+            self.attach_comments_and_submit_pending(
+                owner,
+                repo,
+                number,
+                pending_rid,
+                &pending_node_id,
+                event,
+                body,
+                &combined,
+                include_drafts,
+                &key,
+            )
+            .await?
         } else {
-            self.client
+            match self
+                .client
                 .submit_review(owner, repo, number, event, body, Some(&combined), commit_id.as_deref())
-                .await?
+                .await
+            {
+                Ok(v) => v,
+                Err(ClientError::Api { status, ref message, .. })
+                    if is_one_pending_review_422(status, message) =>
+                {
+                    let _ = self
+                        .get_pr_locked(owner, repo, number, true, char_diff_mode, normalize, ignore_punct)
+                        .await?;
+                    if let (Some(pending_rid), Some(pending_node_id)) =
+                        (self.find_pending_review_id(&key), self.find_pending_review_node_id(&key))
+                    {
+                        self.attach_comments_and_submit_pending(
+                            owner,
+                            repo,
+                            number,
+                            pending_rid,
+                            &pending_node_id,
+                            event,
+                            body,
+                            &combined,
+                            include_drafts,
+                            &key,
+                        )
+                        .await?
+                    } else {
+                        return Err(SessionError::Api(ClientError::Api {
+                            message: message.clone(),
+                            status,
+                            details: Value::Null,
+                        }));
+                    }
+                }
+                Err(e) => return Err(e.into()),
+            }
         };
         if include_drafts {
             let mut inner = self.inner.lock().unwrap();
             inner.pending_drafts.insert(key.clone(), Vec::new());
+            save_drafts_to_disk_locked(&inner);
         }
         let detail = self.refresh_after_mutation(owner, repo, number, char_diff_mode, normalize, ignore_punct).await?;
         Ok((created, detail))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn attach_comments_and_submit_pending(
+        &self,
+        owner: &str,
+        repo: &str,
+        number: i64,
+        pending_rid: i64,
+        pending_node_id: &str,
+        event: &str,
+        body: &str,
+        combined: &[Value],
+        include_drafts: bool,
+        key: &PrKey,
+    ) -> SessionResult<Value> {
+        for c in combined {
+            let c_body = c.get("body").and_then(|v| v.as_str()).unwrap_or("").trim();
+            if c_body.is_empty() {
+                continue;
+            }
+            let c_path = c.get("path").and_then(|v| v.as_str()).unwrap_or("");
+            let c_line = c.get("line").and_then(|v| v.as_i64()).unwrap_or(0);
+            let c_side = c.get("side").and_then(|v| v.as_str()).unwrap_or("RIGHT");
+            let c_start_line = c.get("start_line").and_then(|v| v.as_i64());
+            let c_start_side = c.get("start_side").and_then(|v| v.as_str());
+            self.client
+                .add_review_thread_graphql(
+                    pending_node_id,
+                    c_path,
+                    c_line,
+                    c_side,
+                    c_body,
+                    c_start_line,
+                    c_start_side,
+                )
+                .await?;
+            if include_drafts {
+                if let Some(did) = c.get("draft_id").and_then(|v| v.as_str()) {
+                    let mut inner = self.inner.lock().unwrap();
+                    if let Some(list) = inner.pending_drafts.get_mut(key) {
+                        list.retain(|d| d.get("draft_id").and_then(|v| v.as_str()) != Some(did));
+                    }
+                    save_drafts_to_disk_locked(&inner);
+                }
+            }
+        }
+        let submitted = self
+            .client
+            .submit_pending_review(owner, repo, number, pending_rid, event, body)
+            .await?;
+        Ok(submitted)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1029,6 +1298,18 @@ mod tests {
                     list.push(item.clone());
                     return Ok(Self::resp(201, item));
                 }
+                if method == "POST" && url.ends_with("/pulls/1/reviews") {
+                    if self.pending_review_present.load(Ordering::SeqCst) {
+                        return Ok(Self::resp(422, json!({"message": "Validation Failed", "errors": [{"message": "User can only have one pending review per pull request"}]})));
+                    }
+                    return Ok(Self::resp(200, json!({"id": 78, "state": "COMMENTED"})));
+                }
+                if method == "POST" && url.ends_with("/pulls/1/comments") {
+                    if self.pending_review_present.load(Ordering::SeqCst) {
+                        return Ok(Self::resp(422, json!({"message": "Validation Failed", "errors": [{"message": "user_id can only have one pending review per pull request"}]})));
+                    }
+                    return Ok(Self::resp(201, json!({"id": 920, "body": "inline"})));
+                }
                 if method == "POST" && url.ends_with("/reviews/77/events") {
                     self.pending_review_present.store(false, Ordering::SeqCst);
                     return Ok(Self::resp(200, json!({"id": 77, "state": "COMMENTED"})));
@@ -1062,6 +1343,25 @@ mod tests {
                         *self.review_body.lock().unwrap() = body.clone();
                         return Ok(Self::resp(200, json!({"data": {"updatePullRequestReviewComment": {"pullRequestReviewComment": {"id": "PRRC_901", "databaseId": 901, "body": body, "updatedAt": "2026-12-15T00:01:00Z"}}}})));
                     }
+                    if q.contains("addPullRequestReviewThread(") {
+                        let input = req.body.as_ref().and_then(|b| b.get("variables")).and_then(|v| v.get("input")).cloned().unwrap_or(json!({}));
+                        assert_eq!(input.get("pullRequestReviewId").and_then(|v| v.as_str()), Some("PRR_77"));
+                        let body = input.get("body").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                        let mut replies = self.thread_replies.lock().unwrap();
+                        let did = 950 + replies.len() as i64;
+                        let item = json!({
+                            "id": format!("PRRC_{}", did),
+                            "databaseId": did,
+                            "body": body,
+                            "createdAt": "2026-12-16T00:00:00Z",
+                            "updatedAt": "",
+                            "url": "",
+                            "author": {"login": "vvasuki"},
+                            "pullRequestReview": {"databaseId": 77, "state": "PENDING"}
+                        });
+                        replies.push(item.clone());
+                        return Ok(Self::resp(200, json!({"data": {"addPullRequestReviewThread": {"thread": {"id": format!("PRRT_{}", did), "comments": {"nodes": [item]}}}}})));
+                    }
                     if q.contains("addPullRequestReviewThreadReply") {
                         let input = req.body.as_ref().and_then(|b| b.get("variables")).and_then(|v| v.get("input")).cloned().unwrap_or(json!({}));
                         let body = input.get("body").and_then(|v| v.as_str()).unwrap_or("").to_string();
@@ -1079,7 +1379,14 @@ mod tests {
                         let rbody = self.review_body.lock().unwrap().clone();
                         let rev_state = if self.pending_review_present.load(Ordering::SeqCst) { "PENDING" } else { "COMMENTED" };
                         let mut comments = vec![json!({"id": "PRRC_901", "databaseId": 901, "body": rbody, "createdAt": "2026-12-15T00:00:00Z", "updatedAt": "", "url": "", "author": {"login": "vvasuki"}, "replyTo": null, "pullRequestReview": {"databaseId": 77, "state": rev_state}})];
-                        comments.extend(self.thread_replies.lock().unwrap().iter().cloned());
+                        for mut rep in self.thread_replies.lock().unwrap().iter().cloned() {
+                            if let Some(prr) = rep.get_mut("pullRequestReview").and_then(|v| v.as_object_mut()) {
+                                if prr.get("databaseId").and_then(|v| v.as_i64()) == Some(77) {
+                                    prr.insert("state".to_string(), json!(rev_state));
+                                }
+                            }
+                            comments.push(rep);
+                        }
                         let reviews = if self.pending_review_present.load(Ordering::SeqCst) {
                             json!([{"id": "PRR_77", "databaseId": 77, "state": "PENDING", "body": "", "submittedAt": "", "url": "", "author": {"login": "vvasuki"}}])
                         } else {
@@ -1277,5 +1584,60 @@ mod tests {
         assert_eq!(session.get_drafts("o", "r", 1)[0].get("body").and_then(|v| v.as_str()), Some("edited draft"));
         assert!(session.delete_draft("o", "r", 1, &did));
         assert!(session.get_drafts("o", "r", 1).is_empty());
+    }
+
+    #[tokio::test]
+    async fn submit_inline_comment_falls_back_to_pending_review_graphql_on_422() {
+        let tr = Arc::new(SessionMockTransport::new());
+        tr.pending_review_present.store(true, Ordering::SeqCst);
+        let client = Arc::new(GitHubClient::with_transport(Some("tok".to_string()), tr.clone()));
+        let session = PRReviewSession::new(client, "o");
+        let (created, _detail) = session
+            .submit_inline_comment("o", "r", 1, "a.md", 1, "RIGHT", "inline while pending", None, None, None, "word", "none", false)
+            .await
+            .unwrap();
+        assert_eq!(created.get("is_pending").and_then(|v| v.as_bool()), Some(true));
+        assert_eq!(created.get("body").and_then(|v| v.as_str()), Some("inline while pending"));
+        let calls = tr.graphql_calls.lock().unwrap();
+        assert!(calls.iter().any(|q| q.contains("addPullRequestReviewThread(")));
+    }
+
+    #[tokio::test]
+    async fn submit_review_with_local_drafts_attaches_to_existing_pending_review_and_submits() {
+        let tr = Arc::new(SessionMockTransport::new());
+        tr.pending_review_present.store(true, Ordering::SeqCst);
+        let client = Arc::new(GitHubClient::with_transport(Some("tok".to_string()), tr.clone()));
+        let session = PRReviewSession::new(client, "o");
+        session.add_draft("o", "r", 1, "a.md", 1, "RIGHT", "queued draft", None, None).unwrap();
+        let (submitted, after) = session
+            .submit_review("o", "r", 1, "COMMENT", "summary", true, None, "word", "none", false)
+            .await
+            .unwrap();
+        assert_eq!(submitted.get("state").and_then(|v| v.as_str()), Some("COMMENTED"));
+        assert_eq!(after.summary.github_pending_comment_count, 0);
+        assert!(session.get_drafts("o", "r", 1).is_empty());
+        let calls = tr.graphql_calls.lock().unwrap();
+        assert!(calls.iter().any(|q| q.contains("addPullRequestReviewThread(")));
+    }
+
+    #[test]
+    fn drafts_persist_to_disk_across_sessions() {
+        let tmp = std::env::temp_dir().join(format!("diff_san_drafts_test_{}.json", std::process::id()));
+        let _ = std::fs::remove_file(&tmp);
+        let tr = Arc::new(SessionMockTransport::new());
+        let client1 = Arc::new(GitHubClient::with_transport(Some("tok".to_string()), tr.clone()));
+        let s1 = PRReviewSession::with_drafts_file(client1, "o", Some(tmp.clone()));
+        let added = s1.add_draft("o", "r", 517, "a.md", 42, "RIGHT", "persisted draft", None, None).unwrap();
+        let did = added.get("draft_id").and_then(|v| v.as_str()).unwrap().to_string();
+
+        let client2 = Arc::new(GitHubClient::with_transport(Some("tok".to_string()), tr));
+        let s2 = PRReviewSession::with_drafts_file(client2, "o", Some(tmp.clone()));
+        let loaded = s2.get_drafts("o", "r", 517);
+        assert_eq!(loaded.len(), 1);
+        assert_eq!(loaded[0].get("draft_id").and_then(|v| v.as_str()), Some(did.as_str()));
+        assert_eq!(loaded[0].get("body").and_then(|v| v.as_str()), Some("persisted draft"));
+        let added2 = s2.add_draft("o", "r", 517, "a.md", 43, "RIGHT", "second", None, None).unwrap();
+        assert_ne!(added2.get("draft_id").and_then(|v| v.as_str()), Some(did.as_str()));
+        let _ = std::fs::remove_file(&tmp);
     }
 }

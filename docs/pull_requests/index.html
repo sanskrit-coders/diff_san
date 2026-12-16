@@ -7924,7 +7924,7 @@ function renderActivePr() {
   const draftsHtml = totalPendingCount
     ? `<div style="display:flex; flex-direction:column; gap:5px;">
         <div class="row" style="justify-content:space-between; gap:8px;">
-          <span style="font-size:16px; font-weight:600; color:var(--amber);">Pending Review Comments (${totalPendingCount}):</span>
+          <span style="font-size:16px; font-weight:600; color:var(--amber);">Pending Review Comments (${totalPendingCount}${drafts.length ? ` · ${drafts.length} local until Submit Review` : ""}):</span>
           <button id="submitPendingReviewTopBtn" class="small primary submit-pending-review-btn" onclick="submitPendingReview()">Submit Pending Review (${totalPendingCount})</button>
         </div>
         ${drafts.map((d, di) => `<div class="draft-chip" data-draft-id="${esc(String(d.draft_id || di))}" onclick="if(!event.target.closest('button,a,input,textarea,select')) selectActivePrCommentEl(this)">
@@ -8338,7 +8338,7 @@ function renderComposerHtml(c) {
     <textarea id="compBody" class="review-textarea" placeholder="Write review comment (Ctrl+Enter posts immediately, Shift+Enter for newline)..." oninput="openComposer.body=this.value">${esc(c.body || '')}</textarea>
     <div class="row">
       <button class="primary js-submit-btn" onclick="postInlineComposer()">Post Comment Now</button>
-      <button class="js-submit-btn" onclick="queueInlineDraft()">Add to Pending Review</button>
+      <button class="js-submit-btn" title="Queue locally (persisted across restarts; sent to GitHub on Submit Review)" onclick="queueInlineDraft()">Add to Pending Review</button>
       <button class="small" onclick="closeInlineComposer()">Cancel</button>
     </div>
   </div>`;
@@ -9253,10 +9253,10 @@ async function postInlineComposer() {
       prDetailReqSeq += 1;
       activePrData = data.pr;
       renderActivePr();
-      setStatus("Comment posted", 2500);
+      setStatus(data?.created?.is_pending ? "Comment added to pending review" : "Comment posted", 2500);
     } else {
       if (data?.pr) syncPrSummaryListAfterUpdate(data.pr, { skipRemoval: true, rerenderSidebar: true });
-      setStatus(`Comment posted on ${repo}#${number}`, 3000);
+      setStatus(`${data?.created?.is_pending ? "Comment added to pending review" : "Comment posted"} on ${repo}#${number}`, 3000);
     }
     ok = true;
   } catch (e) {

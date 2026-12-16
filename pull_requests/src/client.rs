@@ -1977,6 +1977,80 @@ impl GitHubClient {
     }
 
     #[allow(clippy::too_many_arguments)]
+    pub async fn add_review_thread_graphql(
+        &self,
+        review_node_id: &str,
+        path: &str,
+        line: i64,
+        side: &str,
+        body: &str,
+        start_line: Option<i64>,
+        start_side: Option<&str>,
+    ) -> ClientResult<Value> {
+        let rid = review_node_id.trim();
+        if rid.is_empty() {
+            return Err(ClientError::Invalid("GraphQL review node ID is required".to_string()));
+        }
+        let text = body.trim();
+        if text.is_empty() {
+            return Err(ClientError::Invalid("Comment body cannot be empty".to_string()));
+        }
+        if path.trim().is_empty() {
+            return Err(ClientError::Invalid("Comment file path cannot be empty".to_string()));
+        }
+        let (line_int, side_norm, start_int, start_side_norm) = validate_comment_line_args(line, side, start_line, start_side)?;
+        let mut input = json!({
+            "pullRequestReviewId": rid,
+            "path": path,
+            "line": line_int,
+            "side": side_norm,
+            "body": text,
+        });
+        if let (Some(si), Some(ss)) = (start_int, &start_side_norm) {
+            if let Some(obj) = input.as_object_mut() {
+                obj.insert("startLine".to_string(), json!(si));
+                obj.insert("startSide".to_string(), json!(ss));
+            }
+        }
+        let gql = r#"
+        mutation($input: AddPullRequestReviewThreadInput!) {
+          addPullRequestReviewThread(input: $input) {
+            thread {
+              id
+              comments(first: 1) {
+                nodes {
+                  id databaseId body createdAt updatedAt url
+                  author { login }
+                  pullRequestReview { databaseId state }
+                }
+              }
+            }
+          }
+        }
+        "#;
+        let data = self.graphql(gql, &json!({"input": input})).await?;
+        let mut comment = data
+            .get("addPullRequestReviewThread")
+            .and_then(|v| v.get("thread"))
+            .and_then(|v| v.get("comments"))
+            .and_then(|v| v.get("nodes"))
+            .and_then(|v| v.as_array())
+            .and_then(|a| a.first())
+            .cloned()
+            .unwrap_or(json!({}));
+        if let Some(obj) = comment.as_object_mut() {
+            let is_pend = obj
+                .get("pullRequestReview")
+                .and_then(|v| v.get("state"))
+                .and_then(|v| v.as_str())
+                .map(|s| s.eq_ignore_ascii_case("PENDING"))
+                .unwrap_or(true);
+            obj.insert("is_pending".to_string(), json!(is_pend));
+        }
+        Ok(comment)
+    }
+
+    #[allow(clippy::too_many_arguments)]
     pub async fn submit_review(
         &self,
         owner: &str,
