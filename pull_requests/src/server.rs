@@ -331,10 +331,15 @@ pub struct AppStore {
 
 impl AppStore {
     pub fn new(session: Arc<PRReviewSession>, config: AppConfig) -> Self {
+        let boot_ver = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(1)
+            .max(1);
         AppStore {
             session,
             config,
-            state_version: Arc::new(std::sync::atomic::AtomicU64::new(1)),
+            state_version: Arc::new(std::sync::atomic::AtomicU64::new(boot_ver)),
             active_sse_clients: Arc::new(AtomicUsize::new(0)),
             shutdown: Arc::new(AtomicBool::new(false)),
         }
@@ -428,7 +433,10 @@ fn pr_list_payload(
 
 async fn index() -> Response {
     (
-        [(axum::http::header::CONTENT_TYPE, "text/html; charset=utf-8")],
+        [
+            (axum::http::header::CONTENT_TYPE, "text/html; charset=utf-8"),
+            (axum::http::header::CACHE_CONTROL, "no-store"),
+        ],
         load_html_template(false),
     )
         .into_response()

@@ -6937,7 +6937,28 @@ async function init() {
   }
   startPrIdleAutoRefreshTimer();
   if (!IS_STATIC_HOST && typeof EventSource === "function") {
-    try { new EventSource("/api/events"); } catch (_) {}
+    try {
+      let _sseBootVersion = null;
+      const es = new EventSource("/api/events");
+      es.onmessage = (ev) => {
+        try {
+          const payload = JSON.parse(ev.data || "{}");
+          const ver = payload.version;
+          if (ver == null) return;
+          if (_sseBootVersion === null) {
+            _sseBootVersion = ver;
+          } else if (ver !== _sseBootVersion) {
+            const hasReviewDraft = Boolean((document.getElementById("prReviewBody")?.value || "").trim());
+            if (!isPrUserEditing() && !hasReviewDraft && !hasPendingBgTasks()) {
+              setStatus("Server updated — reloading UI...", 1500);
+              window.location.reload();
+            } else {
+              setStatus("Server updated — click Reload when ready", 8000);
+            }
+          }
+        } catch (_) {}
+      };
+    } catch (_) {}
   }
 }
 
