@@ -532,6 +532,34 @@ impl PRReviewSession {
         None
     }
 
+    fn find_review_thread_id(&self, key: &PrKey, comment_id: i64) -> Option<String> {
+        let inner = self.inner.lock().unwrap();
+        let detail = inner.pr_detail_cache.get(key)?;
+        for t in &detail.review_threads {
+            if t.id.is_empty() || t.id.chars().all(|c| c.is_ascii_digit()) {
+                continue;
+            }
+            if t.comments.iter().any(|c| c.id == comment_id) {
+                return Some(t.id.clone());
+            }
+        }
+        None
+    }
+
+    fn find_pending_review_node_id(&self, key: &PrKey) -> Option<String> {
+        let inner = self.inner.lock().unwrap();
+        let detail = inner.pr_detail_cache.get(key)?;
+        for r in detail.reviews.iter().rev() {
+            let state = r.get("state").and_then(|v| v.as_str()).unwrap_or("");
+            if state.eq_ignore_ascii_case("PENDING") {
+                if let Some(nid) = r.get("node_id").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+                    return Some(nid.to_string());
+                }
+            }
+        }
+        None
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub async fn submit_issue_comment(
         &self,
@@ -591,6 +619,7 @@ impl PRReviewSession {
         repo: &str,
         number: i64,
         comment_id: i64,
+        thread_id: Option<&str>,
         body: &str,
         char_diff_mode: &str,
         normalize: &str,
@@ -599,7 +628,44 @@ impl PRReviewSession {
         let key: PrKey = (owner.to_string(), repo.to_string(), number);
         let lock = self.pr_lock(&key);
         let _guard = lock.lock().await;
-        let created = self.client.reply_to_review_comment(owner, repo, number, comment_id, body).await?;
+        let rest_res = if comment_id > 0 {
+            self.client.reply_to_review_comment(owner, repo, number, comment_id, body).await
+        } else {
+            Err(ClientError::Api {
+                message: "GitHub API HTTP 404: Review comment ID missing".to_string(),
+                status: 404,
+                details: Value::Null,
+            })
+        };
+        let created = match rest_res {
+            Ok(v) => v,
+            Err(ClientError::Api { status: 404, .. }) => {
+                let effective_tid = thread_id
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty() && !s.chars().all(|c| c.is_ascii_digit()))
+                    .map(|s| s.to_string())
+                    .or_else(|| self.find_review_thread_id(&key, comment_id));
+                let Some(tid) = effective_tid else {
+                    return Err(SessionError::Api(ClientError::Api {
+                        message: "GitHub API HTTP 404: Review comment not found".to_string(),
+                        status: 404,
+                        details: Value::Null,
+                    }));
+                };
+                if let Some(pending_rid) = self.find_pending_review_node_id(&key) {
+                    match self.client.reply_to_review_thread_graphql(&tid, body, Some(&pending_rid)).await {
+                        Ok(v) => v,
+                        Err(ClientError::Api { .. }) => {
+                            self.client.reply_to_review_thread_graphql(&tid, body, None).await?
+                        }
+                        Err(e) => return Err(e.into()),
+                    }
+                } else {
+                    self.client.reply_to_review_thread_graphql(&tid, body, None).await?
+                }
+            }
+            Err(e) => return Err(e.into()),
+        };
         let detail = self.refresh_after_mutation(owner, repo, number, char_diff_mode, normalize, ignore_punct).await?;
         Ok((created, detail))
     }
@@ -874,7 +940,10 @@ mod tests {
     struct SessionMockTransport {
         issue_comments: Mutex<Vec<Value>>,
         review_body: Mutex<String>,
+        thread_replies: Mutex<Vec<Value>>,
+        pending_review_present: AtomicBool,
         fail_rest_patch_404: AtomicBool,
+        fail_rest_reply_404: AtomicBool,
         slow_issue_comment: AtomicBool,
         entered_slow_save: Option<Arc<tokio::sync::Notify>>,
         graphql_calls: Mutex<Vec<String>>,
@@ -885,7 +954,10 @@ mod tests {
             Self {
                 issue_comments: Mutex::new(Vec::new()),
                 review_body: Mutex::new("initial review note".to_string()),
+                thread_replies: Mutex::new(Vec::new()),
+                pending_review_present: AtomicBool::new(false),
                 fail_rest_patch_404: AtomicBool::new(false),
+                fail_rest_reply_404: AtomicBool::new(false),
                 slow_issue_comment: AtomicBool::new(false),
                 entered_slow_save: None,
                 graphql_calls: Mutex::new(Vec::new()),
@@ -925,6 +997,16 @@ mod tests {
                     list.push(item.clone());
                     return Ok(Self::resp(201, item));
                 }
+                if method == "POST" && url.contains("/replies") {
+                    if self.fail_rest_reply_404.load(Ordering::SeqCst) {
+                        return Ok(Self::resp(404, json!({"message": "Not Found"})));
+                    }
+                    let body = req.body.as_ref().and_then(|b| b.get("body")).and_then(|v| v.as_str()).unwrap_or("").to_string();
+                    let mut replies = self.thread_replies.lock().unwrap();
+                    let item = json!({"id": 910 + replies.len() as i64, "databaseId": 910 + replies.len() as i64, "body": body, "createdAt": "2026-12-16T00:00:00Z", "updatedAt": "", "url": "", "author": {"login": "vvasuki"}, "replyTo": {"databaseId": 901}});
+                    replies.push(item.clone());
+                    return Ok(Self::resp(201, item));
+                }
                 if method == "PATCH" && url.contains("/pulls/comments/") {
                     if self.fail_rest_patch_404.load(Ordering::SeqCst) {
                         return Ok(Self::resp(404, json!({"message": "Not Found"})));
@@ -941,15 +1023,32 @@ mod tests {
                         *self.review_body.lock().unwrap() = body.clone();
                         return Ok(Self::resp(200, json!({"data": {"updatePullRequestReviewComment": {"pullRequestReviewComment": {"id": "PRRC_901", "databaseId": 901, "body": body, "updatedAt": "2026-12-15T00:01:00Z"}}}})));
                     }
+                    if q.contains("addPullRequestReviewThreadReply") {
+                        let input = req.body.as_ref().and_then(|b| b.get("variables")).and_then(|v| v.get("input")).cloned().unwrap_or(json!({}));
+                        let body = input.get("body").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                        let mut replies = self.thread_replies.lock().unwrap();
+                        let nid = format!("PRRC_{}", 910 + replies.len());
+                        let did = 910 + replies.len() as i64;
+                        let item = json!({"id": nid, "databaseId": did, "body": body, "createdAt": "2026-12-16T00:00:00Z", "updatedAt": "", "url": "", "author": {"login": "vvasuki"}, "replyTo": {"databaseId": 901}});
+                        replies.push(item.clone());
+                        return Ok(Self::resp(200, json!({"data": {"addPullRequestReviewThreadReply": {"comment": item}}})));
+                    }
                     if q.contains("reviewThreads") {
                         let rbody = self.review_body.lock().unwrap().clone();
+                        let mut comments = vec![json!({"id": "PRRC_901", "databaseId": 901, "body": rbody, "createdAt": "2026-12-15T00:00:00Z", "updatedAt": "", "url": "", "author": {"login": "vvasuki"}, "replyTo": null})];
+                        comments.extend(self.thread_replies.lock().unwrap().iter().cloned());
+                        let reviews = if self.pending_review_present.load(Ordering::SeqCst) {
+                            json!([{"id": "PRR_77", "databaseId": 77, "state": "PENDING", "body": "", "submittedAt": "", "url": "", "author": {"login": "vvasuki"}}])
+                        } else {
+                            json!([])
+                        };
                         return Ok(Self::resp(200, json!({"data": {"repository": {"pullRequest": {
                             "merged": false, "mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN", "reviewDecision": null,
-                            "reviews": {"nodes": []},
+                            "reviews": {"nodes": reviews},
                             "reviewThreads": {"pageInfo": {"hasNextPage": false, "endCursor": null}, "nodes": [
                                 {
                                     "id": "PRRT_1", "isResolved": false, "isOutdated": false, "path": "a.md", "line": 1, "originalLine": 1, "diffSide": "RIGHT",
-                                    "comments": {"nodes": [{"id": "PRRC_901", "databaseId": 901, "body": rbody, "createdAt": "2026-12-15T00:00:00Z", "updatedAt": "", "url": "", "author": {"login": "vvasuki"}, "replyTo": null}]}
+                                    "comments": {"nodes": comments}
                                 }
                             ]}
                         }}}})));
@@ -1061,6 +1160,25 @@ mod tests {
             .unwrap();
         assert_eq!(detail.review_threads[0].comments[0].body, "updated pending draft");
         assert!(tr.graphql_calls.lock().unwrap().iter().any(|q| q.contains("updatePullRequestReviewComment")));
+    }
+
+    #[tokio::test]
+    async fn reply_to_pending_review_comment_falls_back_to_graphql_on_404() {
+        let mock = SessionMockTransport::new();
+        mock.fail_rest_reply_404.store(true, Ordering::SeqCst);
+        mock.pending_review_present.store(true, Ordering::SeqCst);
+        let tr = Arc::new(mock);
+        let client = Arc::new(GitHubClient::with_transport(Some("tok".to_string()), tr.clone()));
+        let session = PRReviewSession::new(client, "o");
+
+        let _ = session.get_pr("o", "r", 1, false, "word", "none", false).await.unwrap();
+        let (_created, detail) = session
+            .reply_to_comment("o", "r", 1, 901, Some("PRRT_1"), "pending reply", "word", "none", false)
+            .await
+            .unwrap();
+        assert_eq!(detail.review_threads[0].comments.len(), 2);
+        assert_eq!(detail.review_threads[0].comments[1].body, "pending reply");
+        assert!(tr.graphql_calls.lock().unwrap().iter().any(|q| q.contains("addPullRequestReviewThreadReply")));
     }
 
     #[test]

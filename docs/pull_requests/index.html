@@ -7356,6 +7356,13 @@ function markPrUserActivity(now = Date.now()) {
   _lastUserActivityAt = now;
 }
 
+function isPrTabInactive() {
+  if (typeof document === "undefined") return false;
+  if (document.hidden === true || document.visibilityState === "hidden") return true;
+  if (typeof document.hasFocus === "function" && !document.hasFocus()) return true;
+  return false;
+}
+
 function bindPrIdleActivityListeners() {
   if (_activityListenersBound || typeof window === "undefined" || typeof window.addEventListener !== "function") return;
   _activityListenersBound = true;
@@ -7363,17 +7370,27 @@ function bindPrIdleActivityListeners() {
   for (const evt of ["pointerdown", "mousedown", "mousemove", "keydown", "input", "change", "wheel", "touchstart"]) {
     window.addEventListener(evt, onAct, { passive: true, capture: true });
   }
+  const onVisibilityOrFocus = () => {
+    void maybeAutoRefreshFromGithub();
+  };
+  if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+    document.addEventListener("visibilitychange", onVisibilityOrFocus);
+  }
+  window.addEventListener("focus", onVisibilityOrFocus);
+  window.addEventListener("blur", onVisibilityOrFocus);
 }
 
-function isPrUserEditing() {
+function isPrUserEditing({ ignoreFocus = false } = {}) {
   if (openComposer || activeCommentEdit) return true;
   if (typeof document !== "undefined") {
-    const active = document.activeElement;
-    const tag = (active && active.tagName || "").toUpperCase();
-    const isEditableFocused = tag === "TEXTAREA" || tag === "SELECT"
-      || (tag === "INPUT" && active.type !== "button" && active.type !== "checkbox" && active.type !== "radio")
-      || Boolean(active?.isContentEditable);
-    if (isEditableFocused) return true;
+    if (!ignoreFocus) {
+      const active = document.activeElement;
+      const tag = (active && active.tagName || "").toUpperCase();
+      const isEditableFocused = tag === "TEXTAREA" || tag === "SELECT"
+        || (tag === "INPUT" && active.type !== "button" && active.type !== "checkbox" && active.type !== "radio")
+        || Boolean(active?.isContentEditable);
+      if (isEditableFocused) return true;
+    }
     if (typeof document.querySelectorAll === "function") {
       const hasTypedReply = Array.from(document.querySelectorAll("textarea.reply-input, #compBody")).some(
         el => Boolean((el.value || "").trim())
@@ -7386,11 +7403,12 @@ function isPrUserEditing() {
 
 function shouldAutoRefreshPrFromGithub(now = Date.now()) {
   if (!_prBackendReady || _autoRefreshInFlight || hasPendingBgTasks()) return false;
-  if (isPrUserEditing()) return false;
+  const inactive = isPrTabInactive();
+  if (isPrUserEditing({ ignoreFocus: inactive })) return false;
   const ownerEl = typeof document !== "undefined" ? document.getElementById("ownerInput") : null;
   const owner = normalizeOwnerInput(ownerEl ? ownerEl.value : "");
   if (!owner) return false;
-  if ((now - _lastUserActivityAt) < PR_AUTO_REFRESH_IDLE_MS) return false;
+  if (!inactive && (now - _lastUserActivityAt) < PR_AUTO_REFRESH_IDLE_MS) return false;
   if ((now - _lastGithubRefreshAt) < PR_AUTO_REFRESH_INTERVAL_MS) return false;
   return true;
 }
@@ -8110,12 +8128,14 @@ function renderThreadHtml(item) {
       </div>
       ${c.id ? renderEditableCommentBody("review_comment", c.id, c.body, "inline") : `<div class="comment-body">${formatCommentBody(c.body)}</div>`}
     </div>`).join("");
-  const replyHtml = rootCommentId
+  const canReply = Boolean(rootCommentId || canResolve);
+  const replyHtml = canReply
     ? `<div class="row" style="margin-top:4px; align-items:flex-end;">
-        <textarea id="replyInput_${tk}" class="reply-input" rows="1" title="Reply to thread (Alt+Shift+S selects, Enter sends, Shift+Enter newline)" placeholder="Reply to thread (Alt+Shift+S selects, Shift+Enter for newline, Enter to send)..." onfocus="const b=this.closest('.thread-box'); if(b && b!==_activePrCommentEl) selectActivePrCommentEl(b);" oninput="autoResizeReplyBox(this)" onkeydown="if(event.key==='Enter'&&!event.shiftKey&&!event.altKey&&!event.metaKey){event.preventDefault(); event.stopPropagation(); submitReplyIdx(${tk});}"></textarea>
-        <button class="small primary js-submit-btn" title="Reply to thread (Alt+Shift+S selects; Ctrl+Enter sends)" onclick="submitReplyIdx(${tk})">Reply</button>
+        <textarea id="replyInput_${tk}" class="reply-input" rows="1" title="Reply to thread (Alt+Shift+S selects, Enter sends, Shift+Enter newline)" placeholder="Reply to thread (Alt+Shift+S selects, Shift+Enter for newline, Enter to send)..." onfocus="const b=this.closest('.thread-box'); if(b && b!==_activePrCommentEl) selectActivePrCommentEl(b);" oninput="autoResizeReplyBox(this); const re=document.getElementById('replyError_${tk}'); if(re){re.style.display='none'; re.textContent='';}" onkeydown="if(event.key==='Enter'&&!event.shiftKey&&!event.altKey&&!event.metaKey){event.preventDefault(); event.stopPropagation(); submitReplyIdx(${tk});}"></textarea>
+        <button id="replyBtn_${tk}" type="button" class="small primary js-submit-btn" title="Reply to thread (Alt+Shift+S selects; Ctrl+Enter sends)" onclick="submitReplyIdx(${tk})">Reply</button>
         ${resolveBtn}
-      </div>`
+      </div>
+      <div id="replyError_${tk}" class="comment-edit-error" style="display:none; color:var(--red); font-size:14px; margin-top:4px;"></div>`
     : (resolveBtn ? `<div class="row" style="justify-content:flex-end; margin-top:4px;">${resolveBtn}</div>` : "");
 
   if (t.is_resolved) {
@@ -9570,23 +9590,45 @@ function autoResizeReplyBox(el) {
 async function submitReplyIdx(tk) {
   if (!activePrKey) return;
   const t = threadRegistry[tk];
-  const rootCommentId = t?.comments?.[0]?.id;
-  if (!t || !rootCommentId) return;
+  const rootCommentId = t?.comments?.[0]?.id || 0;
+  const threadId = t?.id && !/^\d+$/.test(String(t.id)) ? String(t.id) : null;
+  if (!t || (!rootCommentId && !threadId)) return;
   const inp = document.getElementById(`replyInput_${tk}`);
+  const errEl = typeof document !== "undefined" ? document.getElementById(`replyError_${tk}`) : null;
+  const replyBtn = typeof document !== "undefined" ? document.getElementById(`replyBtn_${tk}`) : null;
+  const showReplyErr = (msg) => {
+    if (errEl) {
+      errEl.textContent = msg || "";
+      if (errEl.style) errEl.style.display = msg ? "block" : "none";
+    }
+  };
   const body = (inp?.value || "").trim();
-  if (!body) return showError("Reply body cannot be empty.");
+  if (!body) {
+    showReplyErr("Reply body cannot be empty.");
+    if (inp && typeof inp.focus === "function") inp.focus();
+    return showError("Reply body cannot be empty.");
+  }
   const key = _submissionKey("reply");
-  const sig = _submissionSignature("reply", body, String(rootCommentId));
+  const sig = _submissionSignature("reply", body, String(rootCommentId || threadId));
   if (!_beginSubmission(key, sig)) return;
+  showReplyErr("");
   showError("");
   setStatus("Submitting reply...");
+  if (replyBtn) {
+    replyBtn.disabled = true;
+    if (replyBtn.textContent != null) replyBtn.textContent = "Replying...";
+  }
   let ok = false;
   const targetPrKey = { owner: activePrKey.owner, repo: activePrKey.repo, number: activePrKey.number };
   try {
     const { owner, repo, number } = targetPrKey;
     const data = await apiJson(
       `/api/pr/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${number}/reply`,
-      { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ comment_id: rootCommentId, body, ...getDiffOptions() }) },
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ comment_id: rootCommentId, thread_id: threadId, body, ...getDiffOptions() }),
+      },
       "Failed to post reply"
     );
     if (_prKeyEquals(activePrKey, targetPrKey)) {
@@ -9600,9 +9642,15 @@ async function submitReplyIdx(tk) {
     }
     ok = true;
   } catch (e) {
-    showError(e.message);
+    const msg = e?.message || "Failed to post reply";
+    showReplyErr(msg);
+    showError(msg);
     setStatus("");
   } finally {
+    if (replyBtn && (replyBtn.isConnected === undefined || replyBtn.isConnected)) {
+      replyBtn.disabled = false;
+      if (replyBtn.textContent != null) replyBtn.textContent = "Reply";
+    }
     _finishSubmission(key, sig, ok);
   }
 }

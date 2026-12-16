@@ -362,7 +362,7 @@ query($owner: String!, $repo: String!, $number: Int!, $threadsAfter: String) {
       merged mergeable mergeStateStatus reviewDecision
       reviews(last: 100) {
         nodes {
-          databaseId state body submittedAt url
+          id databaseId state body submittedAt url
           author { login }
         }
       }
@@ -919,6 +919,7 @@ impl GitHubClient {
                     for rev in nodes.iter().filter(|r| r.is_object()) {
                         reviews.push(json!({
                             "id": rev.get("databaseId").cloned().unwrap_or(Value::Null),
+                            "node_id": rev.get("id").cloned().unwrap_or(Value::Null),
                             "author": jstr_or(&jobj(rev, "author"), "login", "ghost"),
                             "state": jstr(rev, "state"),
                             "body": jstr(rev, "body"),
@@ -1891,6 +1892,46 @@ impl GitHubClient {
             &json!({"body": text}),
         )
         .await
+    }
+
+    pub async fn reply_to_review_thread_graphql(
+        &self,
+        thread_id: &str,
+        body: &str,
+        review_id: Option<&str>,
+    ) -> ClientResult<Value> {
+        let text = body.trim();
+        if text.is_empty() {
+            return Err(ClientError::Invalid("Reply body cannot be empty".to_string()));
+        }
+        let tid = thread_id.trim();
+        if tid.is_empty() || tid.chars().all(|c| c.is_ascii_digit()) {
+            return Err(ClientError::Invalid("GraphQL thread node ID is required to reply".to_string()));
+        }
+        let mut input = json!({
+            "pullRequestReviewThreadId": tid,
+            "body": text,
+        });
+        if let Some(rid) = review_id.map(str::trim).filter(|s| !s.is_empty()) {
+            input.as_object_mut().unwrap().insert("pullRequestReviewId".to_string(), json!(rid));
+        }
+        let gql = r#"
+        mutation($input: AddPullRequestReviewThreadReplyInput!) {
+          addPullRequestReviewThreadReply(input: $input) {
+            comment {
+              id databaseId body createdAt updatedAt url
+              author { login }
+              replyTo { databaseId }
+            }
+          }
+        }
+        "#;
+        let data = self.graphql(gql, &json!({"input": input})).await?;
+        Ok(data
+            .get("addPullRequestReviewThreadReply")
+            .and_then(|v| v.get("comment"))
+            .cloned()
+            .unwrap_or(json!({})))
     }
 
     #[allow(clippy::too_many_arguments)]

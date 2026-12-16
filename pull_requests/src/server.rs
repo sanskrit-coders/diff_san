@@ -126,7 +126,10 @@ pub struct ReplyCommentRequest {
     pub normalize: String,
     #[serde(default)]
     pub ignore_punct: bool,
+    #[serde(default)]
     pub comment_id: i64,
+    #[serde(default)]
+    pub thread_id: Option<String>,
     pub body: String,
 }
 
@@ -630,7 +633,17 @@ async fn api_reply(
 ) -> Response {
     match store
         .session
-        .reply_to_comment(&owner, &repo, number, req.comment_id, &req.body, &req.diff_mode, &req.normalize, req.ignore_punct)
+        .reply_to_comment(
+            &owner,
+            &repo,
+            number,
+            req.comment_id,
+            req.thread_id.as_deref(),
+            &req.body,
+            &req.diff_mode,
+            &req.normalize,
+            req.ignore_punct,
+        )
         .await
         .into_api()
     {
@@ -1134,6 +1147,24 @@ vm.runInContext({code_json}, sandbox);
     if (url.endsWith("/1/issue_comment")) {{
       return new Promise((resolve) => {{ pendingResolve = resolve; }});
     }}
+    if (url.endsWith("/2/reply")) {{
+      const parsed = JSON.parse(opts.body);
+      if (parsed.body === "fail me") {{
+        return Promise.reject(new Error("GitHub API HTTP 422: Failed reply"));
+      }}
+      return Promise.resolve({{
+        created: {{ id: 910 }},
+        pr: {{
+          summary: {{ owner: "o", repo: "r", number: 2, repo_full_name: "o/r", state: "open", title: "PR2" }},
+          files: [], issue_comments: [], reviews: [],
+          review_threads: [{{ id: "PRRT_1", path: "a.md", line: 1, side: "RIGHT", is_resolved: false, is_outdated: false, comments: [{{ id: 901, body: "root" }}, {{ id: 910, body: parsed.body }}] }}],
+          pending_drafts: [], commits: [], commits_count: 0, conflicts: []
+        }}
+      }});
+    }}
+    if (url === "/api/refresh") {{
+      return Promise.resolve({{ prs: [], repos: [], active_pr: null }});
+    }}
     throw new Error("unexpected apiJson call: " + url);
   }};
 
@@ -1185,6 +1216,74 @@ vm.runInContext({code_json}, sandbox);
   sandbox.clearReviewSummary();
   assert.equal(vm.runInContext("prReviewDraftText", sandbox), "");
   assert.equal(reviewBox.value, "");
+
+  // 4. Comment reply shows inline errors (empty / API error) and posts comment_id, thread_id, body.
+  vm.runInContext(`
+    activePrKey = {{ owner: "o", repo: "r", number: 2 }};
+    activePrData = {{ summary: {{ owner: "o", repo: "r", number: 2, repo_full_name: "o/r", state: "open", title: "PR2" }}, files: [], issue_comments: [], reviews: [], review_threads: [{{ id: "PRRT_1", path: "a.md", line: 1, side: "RIGHT", is_resolved: false, is_outdated: false, comments: [{{ id: 901, body: "root" }}] }}], pending_drafts: [], commits: [], commits_count: 0, conflicts: [] }};
+    threadRegistry = [{{ id: "PRRT_1", comments: [{{ id: 901, body: "root" }}] }}];
+  `, sandbox);
+  const replyInp = makeEl("replyInput_0", {{ value: "" }});
+  const replyErr = makeEl("replyError_0", {{ style: {{ display: "none" }} }});
+  const replyBtn = makeEl("replyBtn_0", {{ textContent: "Reply" }});
+  await sandbox.submitReplyIdx(0);
+  assert.equal(replyErr.textContent, "Reply body cannot be empty.");
+  assert.equal(replyErr.style.display, "block");
+
+  replyInp.value = "fail me";
+  await sandbox.submitReplyIdx(0);
+  assert.equal(replyErr.textContent, "GitHub API HTTP 422: Failed reply");
+  assert.equal(replyInp.value, "fail me");
+  assert.equal(replyBtn.disabled, false);
+  assert.equal(replyBtn.textContent, "Reply");
+
+  replyInp.value = "my thread reply";
+  await sandbox.submitReplyIdx(0);
+  assert.equal(vm.runInContext("activePrData.review_threads[0].comments.length", sandbox), 2);
+  assert.equal(vm.runInContext("activePrData.review_threads[0].comments[1].body", sandbox), "my thread reply");
+
+  // 5. Auto-refresh runs every 5 minutes when tab is inactive (even if select/textarea was focused or activity was recent),
+  //    but never interrupts unsaved typed replies or active focused editing.
+  replyInp.value = "";
+  const stateSel = makeEl("stateSelect", {{ value: "pend_comm", tagName: "SELECT" }});
+  makeEl("ownerInput", {{ value: "vishvAsa" }});
+  sandbox.document.activeElement = stateSel;
+  sandbox.document.hidden = false;
+  sandbox.document.visibilityState = "visible";
+  sandbox.document.hasFocus = () => true;
+  const baseNow = Date.now();
+  vm.runInContext(`
+    _prBackendReady = true;
+    _autoRefreshInFlight = false;
+    _lastUserActivityAt = ${{baseNow - 10000}};
+    _lastGithubRefreshAt = ${{baseNow - (5 * 60 * 1000 + 1000)}};
+  `, sandbox);
+  // Active tab + focused + recent activity => should NOT auto-refresh.
+  assert.equal(sandbox.shouldAutoRefreshPrFromGithub(baseNow), false);
+
+  // Inactive tab (hidden) => SHOULD auto-refresh at 5 min even with stateSelect focused and recent activity!
+  sandbox.document.hidden = true;
+  sandbox.document.visibilityState = "hidden";
+  assert.equal(sandbox.shouldAutoRefreshPrFromGithub(baseNow), true);
+
+  // Also when window simply loses focus while visible => SHOULD auto-refresh at 5 min!
+  sandbox.document.hidden = false;
+  sandbox.document.visibilityState = "visible";
+  sandbox.document.hasFocus = () => false;
+  assert.equal(sandbox.shouldAutoRefreshPrFromGithub(baseNow), true);
+
+  // If user has typed an unsaved inline reply => must NOT auto-refresh even when tab is inactive.
+  const origQsa = sandbox.document.querySelectorAll;
+  sandbox.document.querySelectorAll = (sel) => sel.includes("reply-input") ? [{{ value: "unsaved reply" }}] : origQsa(sel);
+  assert.equal(sandbox.shouldAutoRefreshPrFromGithub(baseNow), false);
+  sandbox.document.querySelectorAll = origQsa;
+
+  // Triggering maybeAutoRefreshFromGithub updates _lastGithubRefreshAt and calls /api/refresh.
+  sandbox.document.hidden = true;
+  sandbox.document.visibilityState = "hidden";
+  const refreshed = await sandbox.maybeAutoRefreshFromGithub(baseNow);
+  assert.equal(refreshed, true);
+  assert.equal(sandbox.shouldAutoRefreshPrFromGithub(baseNow + 60000), false);
 }})().catch((e) => {{ console.error(e); process.exit(1); }});
 "#,
                 code_json = serde_json::to_string(&stripped_init).unwrap(),
