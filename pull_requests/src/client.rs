@@ -862,7 +862,9 @@ impl GitHubClient {
                         Ok(blob) => {
                             if jstr(&blob, "encoding") == "base64" {
                                 if let Some(content) = blob.get("content").and_then(|v| v.as_str()) {
-                                    return Ok(Some(base64_decode_lossy(content)));
+                                    if let Some(decoded) = decode_base64_utf8_lossy(content) {
+                                        return Ok(Some(decoded));
+                                    }
                                 }
                             }
                         }
@@ -2234,11 +2236,12 @@ fn is_hex_sha(s: &str) -> bool {
     !s.is_empty() && s.chars().all(|c| c.is_ascii_hexdigit())
 }
 
-fn base64_decode_lossy(content: &str) -> String {
-    match base64::engine::general_purpose::STANDARD.decode(content.as_bytes()) {
-        Ok(bytes) => String::from_utf8_lossy(&bytes).to_string(),
-        Err(_) => String::new(),
-    }
+fn decode_base64_utf8_lossy(content: &str) -> Option<String> {
+    let cleaned: Vec<u8> = content.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
+    base64::engine::general_purpose::STANDARD
+        .decode(&cleaned)
+        .ok()
+        .map(|bytes| String::from_utf8_lossy(&bytes).to_string())
 }
 
 pub fn expand_home(path: &str) -> String {
@@ -2330,6 +2333,18 @@ mod tests {
             if req.method == "POST" && url.ends_with("/pulls/192/comments") {
                 return json_resp(201, json!({"id": 5000}));
             }
+            if req.method == "GET" && url.ends_with("/git/blobs/abc123") {
+                let encoded = base64::engine::general_purpose::STANDARD.encode(b"new line\ncontext\n");
+                let wrapped = format!("{}\n{}", &encoded[..8], &encoded[8..]);
+                return json_resp(200, json!({"encoding": "base64", "content": wrapped}));
+            }
+            if req.method == "GET" && url.contains("/contents/01.md") {
+                return TransportResponse {
+                    status: 200,
+                    text: "old line\ncontext\n".to_string(),
+                    headers: Vec::new(),
+                };
+            }
             json_resp(404, json!({"message": format!("unhandled {} {}", req.method, url)}))
         }
     }
@@ -2398,6 +2413,33 @@ mod tests {
         assert_eq!(sent.len(), 1);
         assert_eq!(sent[0].get("body").and_then(|v| v.as_str()), Some("draft note"));
         assert!(sent[0].get("start_line").is_none(), "null start_line must be omitted");
+    }
+
+    #[tokio::test]
+    async fn get_file_full_diff_decodes_multiline_github_blob_base64() {
+        assert_eq!(decode_base64_utf8_lossy("b2xk\nIGxpbmU=\n").as_deref(), Some("old line"));
+        let (client, _fake) = fake_client();
+        let detail = client
+            .get_pull_request_detail("vishvAsa", "mahAbhAratam", 192, "grapheme", false, "none", false)
+            .await
+            .unwrap();
+        let full = client
+            .get_file_full_diff(
+                "vishvAsa",
+                "mahAbhAratam",
+                &detail.files[0],
+                "basesha000",
+                "headsha111",
+                "vishvAsa/mahAbhAratam",
+                "grapheme",
+                "none",
+                false,
+            )
+            .await
+            .unwrap();
+        assert!(full.is_full_file);
+        let kinds: Vec<&str> = full.hunks[0].rows.iter().map(|r| r.kind.as_str()).collect();
+        assert_eq!(kinds, vec!["modify", "context"]);
     }
 
     #[test]
