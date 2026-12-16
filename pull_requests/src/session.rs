@@ -688,11 +688,23 @@ impl PRReviewSession {
                     || is_one_pending_review_422(status, message)
                     || (status == 422 && self.find_pending_review_node_id(&key).is_some()) =>
             {
-                let effective_tid = thread_id
+                let mut effective_tid = thread_id
                     .map(str::trim)
                     .filter(|s| !s.is_empty() && !s.chars().all(|c| c.is_ascii_digit()))
                     .map(|s| s.to_string())
                     .or_else(|| self.find_review_thread_id(&key, comment_id));
+                let mut pending_rid = self.find_pending_review_node_id(&key);
+                if effective_tid.is_none() || (is_one_pending_review_422(status, message) && pending_rid.is_none()) {
+                    let _ = self
+                        .get_pr_locked(owner, repo, number, true, char_diff_mode, normalize, ignore_punct)
+                        .await?;
+                    if effective_tid.is_none() {
+                        effective_tid = self.find_review_thread_id(&key, comment_id);
+                    }
+                    if pending_rid.is_none() {
+                        pending_rid = self.find_pending_review_node_id(&key);
+                    }
+                }
                 let Some(tid) = effective_tid else {
                     return Err(SessionError::Api(ClientError::Api {
                         message: message.clone(),
@@ -700,7 +712,7 @@ impl PRReviewSession {
                         details: Value::Null,
                     }));
                 };
-                if let Some(pending_rid) = self.find_pending_review_node_id(&key) {
+                if let Some(pending_rid) = pending_rid {
                     match self.client.reply_to_review_thread_graphql(&tid, body, Some(&pending_rid)).await {
                         Ok(v) => v,
                         Err(ClientError::Api { .. }) if status == 404 => {
@@ -736,7 +748,14 @@ impl PRReviewSession {
         let updated = match self.client.update_review_comment(owner, repo, comment_id, body).await {
             Ok(v) => v,
             Err(ClientError::Api { status: 404, .. }) => {
-                if let Some(nid) = self.find_review_comment_node_id(&key, comment_id) {
+                let mut nid = self.find_review_comment_node_id(&key, comment_id);
+                if nid.is_none() {
+                    let _ = self
+                        .get_pr_locked(owner, repo, number, true, char_diff_mode, normalize, ignore_punct)
+                        .await?;
+                    nid = self.find_review_comment_node_id(&key, comment_id);
+                }
+                if let Some(nid) = nid {
                     self.client.update_review_comment_graphql(&nid, body).await?
                 } else {
                     return Err(SessionError::Api(ClientError::Api {
@@ -789,7 +808,14 @@ impl PRReviewSession {
         let deleted = match self.client.delete_review_comment(owner, repo, comment_id).await {
             Ok(v) => v,
             Err(ClientError::Api { status: 404, .. }) => {
-                if let Some(nid) = self.find_review_comment_node_id(&key, comment_id) {
+                let mut nid = self.find_review_comment_node_id(&key, comment_id);
+                if nid.is_none() {
+                    let _ = self
+                        .get_pr_locked(owner, repo, number, true, char_diff_mode, normalize, ignore_punct)
+                        .await?;
+                    nid = self.find_review_comment_node_id(&key, comment_id);
+                }
+                if let Some(nid) = nid {
                     self.client.delete_review_comment_graphql(&nid).await?
                 } else {
                     return Err(SessionError::Api(ClientError::Api {
@@ -1383,6 +1409,23 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(detail.review_threads[0].comments[0].body, "updated pending draft");
+        assert!(tr.graphql_calls.lock().unwrap().iter().any(|q| q.contains("updatePullRequestReviewComment")));
+    }
+
+    #[tokio::test]
+    async fn edit_pending_review_comment_with_cold_cache_refreshes_and_uses_graphql() {
+        let mock = SessionMockTransport::new();
+        mock.fail_rest_patch_404.store(true, Ordering::SeqCst);
+        let tr = Arc::new(mock);
+        let client = Arc::new(GitHubClient::with_transport(Some("tok".to_string()), tr.clone()));
+        let session = PRReviewSession::new(client, "o");
+
+        // Do NOT call get_pr beforehand (simulates open tab editing after server restart).
+        let (_upd, detail) = session
+            .edit_review_comment("o", "r", 1, 901, "updated after restart", "word", "none", false)
+            .await
+            .unwrap();
+        assert_eq!(detail.review_threads[0].comments[0].body, "updated after restart");
         assert!(tr.graphql_calls.lock().unwrap().iter().any(|q| q.contains("updatePullRequestReviewComment")));
     }
 
