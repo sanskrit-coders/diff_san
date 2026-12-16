@@ -154,32 +154,34 @@ fn jobj<'a>(obj: &'a Value, key: &str) -> &'a Value {
 }
 
 fn parse_graphql_thread_node(th: &Value) -> ReviewThread {
-    let comments = jobj(th, "comments")
+    let comments: Vec<ReviewComment> = jobj(th, "comments")
         .get("nodes")
         .and_then(|v| v.as_array())
         .map(|arr| {
             arr.iter()
                 .filter(|c| c.is_object())
-                .map(|c| ReviewComment {
-                    id: ji64(c, "databaseId"),
-                    author: {
-                        let a = jstr_or(&jobj(c, "author"), "login", "ghost");
-                        a
-                    },
-                    body: jstr(c, "body"),
-                    created_at: jstr(c, "createdAt"),
-                    updated_at: jstr(c, "updatedAt"),
-                    url: jstr(c, "url"),
-                    in_reply_to_id: jobj(c, "replyTo").get("databaseId").and_then(|v| v.as_i64()),
-                    node_id: c
-                        .get("id")
-                        .and_then(|v| v.as_str())
-                        .filter(|s| !s.is_empty())
-                        .map(|s| s.to_string()),
+                .map(|c| {
+                    let rev_state = jstr(&jobj(c, "pullRequestReview"), "state");
+                    ReviewComment {
+                        id: ji64(c, "databaseId"),
+                        author: jstr_or(&jobj(c, "author"), "login", "ghost"),
+                        body: jstr(c, "body"),
+                        created_at: jstr(c, "createdAt"),
+                        updated_at: jstr(c, "updatedAt"),
+                        url: jstr(c, "url"),
+                        in_reply_to_id: jobj(c, "replyTo").get("databaseId").and_then(|v| v.as_i64()),
+                        is_pending: rev_state.eq_ignore_ascii_case("PENDING"),
+                        node_id: c
+                            .get("id")
+                            .and_then(|v| v.as_str())
+                            .filter(|s| !s.is_empty())
+                            .map(|s| s.to_string()),
+                    }
                 })
                 .collect()
         })
         .unwrap_or_default();
+    let is_pending = comments.iter().any(|c| c.is_pending);
     ReviewThread {
         id: jstr(th, "id"),
         path: jstr(th, "path"),
@@ -188,6 +190,7 @@ fn parse_graphql_thread_node(th: &Value) -> ReviewThread {
         side: jstr_or(th, "diffSide", "RIGHT").to_uppercase(),
         is_resolved: jbool(th, "isResolved"),
         is_outdated: jbool(th, "isOutdated"),
+        is_pending,
         comments,
     }
 }
@@ -255,6 +258,16 @@ fn parse_graphql_pr_summary(node: &Value, clean_owner: &str) -> PullRequestSumma
     } else {
         repo_full
     };
+    let github_pending_comment_count: i64 = jobj(node, "reviews")
+        .get("nodes")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter(|r| r.is_object() && jstr(r, "state").eq_ignore_ascii_case("PENDING"))
+                .map(|r| ji64(&jobj(r, "comments"), "totalCount"))
+                .sum()
+        })
+        .unwrap_or(0);
     PullRequestSummary {
         owner: repo_owner,
         repo: repo_name.clone(),
@@ -282,6 +295,7 @@ fn parse_graphql_pr_summary(node: &Value, clean_owner: &str) -> PullRequestSumma
         comment_count: ji64(&jobj(node, "comments"), "totalCount"),
         thread_count: ji64(&rt_obj, "totalCount"),
         unresolved_comment_count: unresolved_count,
+        github_pending_comment_count,
     }
 }
 
@@ -342,6 +356,12 @@ query($q: String!, $first: Int!, $after: String) {
         author { login }
         repository { name nameWithOwner }
         comments { totalCount }
+        reviews(last: 20, states: [PENDING]) {
+          nodes {
+            state
+            comments { totalCount }
+          }
+        }
         reviewThreads(first: 100) {
           totalCount
           nodes {
@@ -375,6 +395,7 @@ query($owner: String!, $repo: String!, $number: Int!, $threadsAfter: String) {
               id databaseId body createdAt updatedAt url
               author { login }
               replyTo { databaseId }
+              pullRequestReview { databaseId state }
             }
           }
         }
@@ -996,6 +1017,7 @@ impl GitHubClient {
                 side: jstr_or(first, "side", "RIGHT").to_uppercase(),
                 is_resolved: false,
                 is_outdated: first.get("line").map_or(true, |v| v.is_null()) && first.get("original_line").map_or(false, |v| !v.is_null()),
+                is_pending: false,
                 comments: group
                     .iter()
                     .map(|c| ReviewComment {
@@ -1006,6 +1028,7 @@ impl GitHubClient {
                         updated_at: jstr(c, "updated_at"),
                         url: jstr(c, "html_url"),
                         in_reply_to_id: c.get("in_reply_to_id").and_then(|v| v.as_i64()),
+                        is_pending: false,
                         node_id: c.get("node_id").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).map(|s| s.to_string()),
                     })
                     .collect(),
@@ -1518,6 +1541,7 @@ impl GitHubClient {
                 updated_at: jstr(c, "updated_at"),
                 url: jstr(c, "html_url"),
                 in_reply_to_id: None,
+                is_pending: false,
                 node_id: c.get("node_id").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).map(|s| s.to_string()),
             })
             .collect();
@@ -1587,6 +1611,11 @@ impl GitHubClient {
             comment_count: issue_comments.len() as i64,
             thread_count: threads.len() as i64,
             unresolved_comment_count: count_unresolved_comments_in_threads(&threads),
+            github_pending_comment_count: threads
+                .iter()
+                .flat_map(|t| t.comments.iter())
+                .filter(|c| c.is_pending)
+                .count() as i64,
         };
         Ok(PullRequestDetail {
             summary,
@@ -1998,6 +2027,33 @@ impl GitHubClient {
         let o = safe_segment(owner, "owner")?;
         let r = safe_segment(repo, "repo")?;
         self.rest_post(&format!("/repos/{}/{}/pulls/{}/reviews", o, r, number), &payload).await
+    }
+
+    pub async fn submit_pending_review(
+        &self,
+        owner: &str,
+        repo: &str,
+        number: i64,
+        review_id: i64,
+        event: &str,
+        body: &str,
+    ) -> ClientResult<Value> {
+        let ev = event.trim().to_uppercase();
+        if !VALID_REVIEW_EVENTS.contains(&ev.as_str()) {
+            return Err(ClientError::Invalid(format!(
+                "Invalid review event {}; expected one of ('COMMENT', 'APPROVE', 'REQUEST_CHANGES')",
+                py_repr_str(event)
+            )));
+        }
+        let text = body.trim();
+        let mut payload = json!({"event": ev});
+        if !text.is_empty() {
+            payload.as_object_mut().unwrap().insert("body".to_string(), json!(text));
+        }
+        let o = safe_segment(owner, "owner")?;
+        let r = safe_segment(repo, "repo")?;
+        self.rest_post(&format!("/repos/{}/{}/pulls/{}/reviews/{}/events", o, r, number, review_id), &payload)
+            .await
     }
 
     pub async fn update_review_comment(&self, owner: &str, repo: &str, comment_id: i64, body: &str) -> ClientResult<Value> {

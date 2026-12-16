@@ -1078,6 +1078,30 @@ function getPrSummaryUnresolvedCount(p) {
   return 0;
 }
 
+function countGithubPendingComments(threads) {
+  let total = 0;
+  for (const t of (threads || [])) {
+    if (!t) continue;
+    for (const c of (t.comments || [])) {
+      if (c && c.is_pending) total += 1;
+    }
+  }
+  return total;
+}
+
+function getGithubPendingComments(threads) {
+  const out = [];
+  for (const t of (threads || [])) {
+    if (!t) continue;
+    for (const c of (t.comments || [])) {
+      if (c && c.is_pending) {
+        out.push({ thread: t, comment: c });
+      }
+    }
+  }
+  return out;
+}
+
 function getPrSummaryPendingCount(p) {
   if (!p) return 0;
   if (
@@ -1085,9 +1109,9 @@ function getPrSummaryPendingCount(p) {
     && activePrData.summary.owner === p.owner
     && activePrData.summary.repo === p.repo
     && activePrData.summary.number === p.number
-    && Array.isArray(activePrData.pending_drafts)
+    && (Array.isArray(activePrData.pending_drafts) || Array.isArray(activePrData.review_threads))
   ) {
-    return activePrData.pending_drafts.length;
+    return (activePrData.pending_drafts || []).length + countGithubPendingComments(activePrData.review_threads);
   }
   return Number(p.pending_draft_count || 0) || 0;
 }
@@ -1700,7 +1724,7 @@ function syncMergeMethod(method) {
   if (b) b.value = selectedMergeMethod;
 }
 
-function renderHeaderPrActions(detail, ms, drafts) {
+function renderHeaderPrActions(detail, ms, drafts, totalPendingOverride = null) {
   const bar = document.getElementById("headerPrActions");
   if (!bar) return;
   if (!detail || !detail.summary) {
@@ -1710,7 +1734,9 @@ function renderHeaderPrActions(detail, ms, drafts) {
   }
   const s = detail.summary;
   const prStateLower = String(s.state || "open").toLowerCase();
-  const numDrafts = (drafts || []).length;
+  const numDrafts = totalPendingOverride != null
+    ? totalPendingOverride
+    : ((drafts || []).length + countGithubPendingComments(detail.review_threads));
   const mergeHtml = prStateLower === "open"
     ? `<select id="headerMergeMethodSelect" title="Merge strategy" style="font-size:12.5px; padding:2px 6px;" onchange="syncMergeMethod(this.value)">
          <option value="merge" ${selectedMergeMethod === 'merge' ? 'selected' : ''}>Merge</option>
@@ -1768,13 +1794,16 @@ function renderActivePr() {
     : `${unresolvedCommentsCount} unresolved · ${totalCommentsCount} total comment${totalCommentsCount === 1 ? "" : "s"}`;
   if (s && Array.isArray(activePrData.review_threads)) {
     s.unresolved_comment_count = unresolvedCommentsCount;
-    s.pending_draft_count = (activePrData.pending_drafts || []).length;
+    s.github_pending_comment_count = countGithubPendingComments(activePrData.review_threads);
+    s.pending_draft_count = (activePrData.pending_drafts || []).length + s.github_pending_comment_count;
     syncPrSummaryListAfterUpdate(activePrData, { skipRemoval: true, rerenderSidebar: true });
   }
   const prStateLower = String(s.state || "open").toLowerCase();
   const ms = mergeStatusInfo(activePrData, activePrData);
   const drafts = activePrData.pending_drafts || [];
-  renderHeaderPrActions(activePrData, ms, drafts);
+  const ghPendingItems = getGithubPendingComments(threads);
+  const totalPendingCount = drafts.length + ghPendingItems.length;
+  renderHeaderPrActions(activePrData, ms, drafts, totalPendingCount);
 
   const convItemsHtml = [
     ...issueComments.map(c => `<div class="thread-comment" data-comment-kind="issue_comment" data-comment-id="${esc(String(c.id ?? ""))}">
@@ -1793,16 +1822,16 @@ function renderActivePr() {
     </div>`),
   ].join("");
 
-  const draftsHtml = drafts.length
+  const draftsHtml = totalPendingCount
     ? `<div style="display:flex; flex-direction:column; gap:5px;">
         <div class="row" style="justify-content:space-between; gap:8px;">
-          <span style="font-size:16px; font-weight:600; color:var(--amber);">Pending Review Comments (${drafts.length}):</span>
-          <button id="submitPendingReviewTopBtn" class="small primary submit-pending-review-btn" onclick="submitPendingReview()">Submit Pending Review (${drafts.length})</button>
+          <span style="font-size:16px; font-weight:600; color:var(--amber);">Pending Review Comments (${totalPendingCount}):</span>
+          <button id="submitPendingReviewTopBtn" class="small primary submit-pending-review-btn" onclick="submitPendingReview()">Submit Pending Review (${totalPendingCount})</button>
         </div>
         ${drafts.map((d, di) => `<div class="draft-chip" data-draft-id="${esc(String(d.draft_id || di))}" onclick="if(!event.target.closest('button,a,input,textarea,select')) selectActivePrCommentEl(this)">
           <div style="min-width:0; flex:1;">
             <div class="row" style="gap:6px;">
-              <span class="pill pill-amber pending-badge" style="padding:0 6px;">Pending</span>
+              <span class="pill pill-amber pending-badge" style="padding:0 6px;">Pending (local)</span>
               <span class="mono" style="font-size:15px; color:var(--blue);">${esc(d.path)} : L${d.start_line ? d.start_line + '-' : ''}${d.line} (${esc(d.side)})</span>
             </div>
             ${renderEditableCommentBody("draft", d.draft_id || di, d.body, "summary")}
@@ -1811,6 +1840,17 @@ function renderActivePr() {
             ${renderCommentEditBtn("draft", d.draft_id || di, "summary")}
             <button class="small" onclick="deleteDraftById(${esc(JSON.stringify(d.draft_id || ''))}, ${di})">Remove</button>
           </div>
+        </div>`).join("")}
+        ${ghPendingItems.map(({ thread: t, comment: c }) => `<div class="draft-chip github-pending-chip" data-comment-id="${esc(String(c.id ?? ''))}" data-thread-id="${esc(String(t.id ?? ''))}" onclick="if(!event.target.closest('button,a,input,textarea,select')) jumpToThreadById(${esc(JSON.stringify(String(t.id ?? '')))})">
+          <div style="min-width:0; flex:1;">
+            <div class="row" style="gap:6px;">
+              <span class="pill pill-amber pending-badge" style="padding:0 6px;">Pending (GitHub)</span>
+              <span class="mono" style="font-size:15px; color:var(--blue);">${esc(t.path)} : L${t.line ?? t.original_line ?? '?'} (${esc(t.side)})</span>
+              <span style="font-size:14px; color:var(--muted);">@${esc(c.author)}</span>
+            </div>
+            ${c.id ? renderEditableCommentBody("review_comment", c.id, c.body, "summary") : `<div class="comment-body">${formatCommentBody(c.body)}</div>`}
+          </div>
+          ${c.id ? `<div class="row" style="gap:4px;">${renderCommentEditBtn("review_comment", c.id, "summary")}${renderCommentDeleteBtn("review_comment", c.id, "summary")}</div>` : ""}
         </div>`).join("")}
       </div>`
     : "";
@@ -1851,7 +1891,7 @@ function renderActivePr() {
         <div class="row">
           <button id="openPrBrowserBtn" class="small" title="Open PR on GitHub in main browser (Alt+B)" onclick="openActivePrInBrowser()">🌐 Open in <u class="sc-key sc-alt">B</u>rowser <span class="kbd-hint">Alt+B</span></button>
           <button id="copyPrUrlBtn" class="small" title="Copy PR URL to clipboard" onclick="copyActivePrUrl()">🔗 Copy PR URL</button>
-          ${drafts.length ? `<button id="submitPendingReviewHeaderBtn" class="small primary submit-pending-review-btn" onclick="submitPendingReview()">Submit Pending Review (${drafts.length})</button>` : ""}
+          ${totalPendingCount ? `<button id="submitPendingReviewHeaderBtn" class="small primary submit-pending-review-btn" onclick="submitPendingReview()">Submit Pending Review (${totalPendingCount})</button>` : ""}
           <button class="small" onclick="refreshActivePr()">↻ Refresh PR</button>
           ${mergeControlsHtml}
           ${stateBtnHtml}
@@ -1872,7 +1912,7 @@ function renderActivePr() {
       <div class="review-panel">
         <div class="pane-title">
           <span>Submit PR Comment or Review</span>
-          ${drafts.length ? `<span class="pill pill-amber">${drafts.length} pending inline draft(s)</span>` : ""}
+          ${totalPendingCount ? `<span class="pill pill-amber">${totalPendingCount} pending inline comment(s)</span>` : ""}
         </div>
         ${draftsHtml}
         <div class="row" style="gap:8px;">
@@ -1894,7 +1934,7 @@ function renderActivePr() {
         <textarea id="prReviewBody" class="review-textarea" placeholder="Write a PR comment or review summary (Alt+3 focuses) · Ctrl+Enter submits" oninput="prReviewDraftText=this.value">${esc(prReviewDraftText)}</textarea>
         <div class="row">
           <button class="primary js-submit-btn" onclick="submitSelectedReviewAction()">Submit <span class="kbd-hint" style="background:rgba(255,255,255,0.2); color:#fff;">Ctrl+Enter</span></button>
-          ${drafts.length ? `<button id="submitPendingReviewPanelBtn" class="primary submit-pending-review-btn" onclick="submitPendingReview()">Submit Pending Review (${drafts.length})</button>` : ""}
+          ${totalPendingCount ? `<button id="submitPendingReviewPanelBtn" class="primary submit-pending-review-btn" onclick="submitPendingReview()">Submit Pending Review (${totalPendingCount})</button>` : ""}
           <button class="js-submit-btn" onclick="clearReviewSummary()" title="Delete pending review summary text">Delete summary</button>
           <button class="js-submit-btn" onclick="submitIssueComment()">Post General Comment</button>
           <button class="js-submit-btn" onclick="submitFullReview('COMMENT')">Review: Comment</button>
@@ -1923,6 +1963,16 @@ function selectReviewAction(action, toggle = false) {
       }
     });
   }
+}
+
+function jumpToThreadById(threadId) {
+  if (!threadId || typeof document === "undefined" || typeof document.querySelector !== "function") return false;
+  const escTid = (typeof CSS !== "undefined" && CSS && typeof CSS.escape === "function") ? CSS.escape(String(threadId)) : String(threadId);
+  const el = document.querySelector(`#filesDiffContainer .thread-box[data-thread-id="${escTid}"]`);
+  if (!el) return false;
+  selectActivePrCommentEl(el);
+  if (typeof el.scrollIntoView === "function") el.scrollIntoView({ block: "center" });
+  return true;
 }
 
 function submitSelectedReviewAction() {
@@ -2031,7 +2081,11 @@ function renderThreadHtml(item) {
   const locText = `${esc(t.side)} L${t.line ?? t.original_line ?? '?'}`;
   const nearPill = matchNote ? `<span class="pill" style="padding:0 5px;" title="Thread anchored near the discussed line">${esc(matchNote)}</span>` : "";
   const statusPills = [
-    t.is_resolved ? `<span class="pill pill-green" style="padding:0 6px;">Resolved ✓</span>` : `<span class="pill pill-amber" style="padding:0 6px;">Open</span>`,
+    t.is_resolved
+      ? `<span class="pill pill-green" style="padding:0 6px;">Resolved ✓</span>`
+      : (t.is_pending
+        ? `<span class="pill pill-amber pending-badge" style="padding:0 6px;">Pending</span>`
+        : `<span class="pill pill-amber" style="padding:0 6px;">Open</span>`),
     t.is_outdated ? `<span class="pill" style="padding:0 6px;">Outdated (orig L${t.original_line ?? '?'})</span>` : "",
   ].join(" ");
   const canResolve = t.id && !/^\d+$/.test(t.id);
@@ -2045,7 +2099,7 @@ function renderThreadHtml(item) {
   const commentsHtml = (t.comments || []).map(c => `
     <div class="thread-comment" data-comment-kind="review_comment" data-comment-id="${esc(String(c.id ?? ""))}">
       <div class="row" style="justify-content:space-between; gap:8px;">
-        <div style="font-size:15px; color:var(--muted);"><strong>@${esc(c.author)}</strong> · ${esc(shortDate(c.created_at))}</div>
+        <div style="font-size:15px; color:var(--muted);"><strong>@${esc(c.author)}</strong> · ${esc(shortDate(c.created_at))}${c.is_pending ? ` <span class="pill pill-amber" style="padding:0 5px;">Pending</span>` : ""}</div>
         ${c.id ? `<div style="display:flex; gap:4px;">${renderCommentEditBtn("review_comment", c.id, "inline")}${renderCommentDeleteBtn("review_comment", c.id, "inline")}</div>` : ""}
       </div>
       ${c.id ? renderEditableCommentBody("review_comment", c.id, c.body, "inline") : `<div class="comment-body">${formatCommentBody(c.body)}</div>`}
@@ -3493,7 +3547,8 @@ function _finishSubmission(key, signature, succeeded) {
 async function submitPendingReview() {
   if (!activePrKey || !activePrData) return;
   const drafts = activePrData.pending_drafts || [];
-  if (!drafts.length) {
+  const ghPending = countGithubPendingComments(activePrData.review_threads);
+  if (!drafts.length && !ghPending) {
     setStatus("No pending review comments to submit.", 2500);
     return;
   }

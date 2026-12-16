@@ -415,10 +415,10 @@ fn pr_list_payload(
             .map(|p| {
                 let mut v = serde_json::to_value(p).unwrap_or(Value::Null);
                 if let Some(obj) = v.as_object_mut() {
-                    obj.insert(
-                        "pending_draft_count".to_string(),
-                        json!(session.get_drafts(&p.owner, &p.repo, p.number).len()),
-                    );
+                    let local_cnt = session.get_drafts(&p.owner, &p.repo, p.number).len() as i64;
+                    let total_pending = local_cnt + p.github_pending_comment_count;
+                    obj.insert("local_pending_draft_count".to_string(), json!(local_cnt));
+                    obj.insert("pending_draft_count".to_string(), json!(total_pending));
                 }
                 v
             })
@@ -1284,6 +1284,23 @@ vm.runInContext({code_json}, sandbox);
   const refreshed = await sandbox.maybeAutoRefreshFromGithub(baseNow);
   assert.equal(refreshed, true);
   assert.equal(sandbox.shouldAutoRefreshPrFromGithub(baseNow + 60000), false);
+
+  // 6. Pending count includes GitHub-side PENDING review comments alongside local pending drafts.
+  vm.runInContext(`
+    activePrKey = {{ owner: "o", repo: "r", number: 370 }};
+    activePrData = {{
+      summary: {{ owner: "o", repo: "r", number: 370, repo_full_name: "o/r", state: "open", title: "PR370" }},
+      files: [], issue_comments: [], reviews: [{{ id: 77, state: "PENDING", author: "vvasuki", body: "" }}],
+      review_threads: [
+        {{ id: "PRRT_1", is_resolved: false, is_pending: true, comments: [{{ id: 1, is_pending: true, body: "p1" }}] }},
+        {{ id: "PRRT_2", is_resolved: false, is_pending: true, comments: [{{ id: 2, is_pending: true, body: "p2" }}] }}
+      ],
+      pending_drafts: [{{ draft_id: "draft_1", body: "local1" }}],
+      commits: [], commits_count: 0, conflicts: []
+    }};
+  `, sandbox);
+  assert.equal(sandbox.countGithubPendingComments(vm.runInContext("activePrData.review_threads", sandbox)), 2);
+  assert.equal(sandbox.getPrSummaryPendingCount({{ owner: "o", repo: "r", number: 370 }}), 3);
 }})().catch((e) => {{ console.error(e); process.exit(1); }});
 "#,
                 code_json = serde_json::to_string(&stripped_init).unwrap(),

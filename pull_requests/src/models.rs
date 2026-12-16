@@ -34,6 +34,8 @@ pub struct PullRequestSummary {
     pub comment_count: i64,
     pub thread_count: i64,
     pub unresolved_comment_count: i64,
+    #[serde(default)]
+    pub github_pending_comment_count: i64,
 }
 
 impl Default for PullRequestSummary {
@@ -65,6 +67,7 @@ impl Default for PullRequestSummary {
             comment_count: 0,
             thread_count: 0,
             unresolved_comment_count: 0,
+            github_pending_comment_count: 0,
         }
     }
 }
@@ -78,6 +81,8 @@ pub struct ReviewComment {
     pub updated_at: String,
     pub url: String,
     pub in_reply_to_id: Option<i64>,
+    #[serde(default)]
+    pub is_pending: bool,
     #[serde(skip)]
     pub node_id: Option<String>,
 }
@@ -103,6 +108,8 @@ pub struct ReviewThread {
     pub side: String,
     pub is_resolved: bool,
     pub is_outdated: bool,
+    #[serde(default)]
+    pub is_pending: bool,
     pub comments: Vec<ReviewComment>,
 }
 

@@ -560,6 +560,20 @@ impl PRReviewSession {
         None
     }
 
+    fn find_pending_review_id(&self, key: &PrKey) -> Option<i64> {
+        let inner = self.inner.lock().unwrap();
+        let detail = inner.pr_detail_cache.get(key)?;
+        for r in detail.reviews.iter().rev() {
+            let state = r.get("state").and_then(|v| v.as_str()).unwrap_or("");
+            if state.eq_ignore_ascii_case("PENDING") {
+                if let Some(id) = r.get("id").and_then(|v| v.as_i64()).filter(|id| *id > 0) {
+                    return Some(id);
+                }
+            }
+        }
+        None
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub async fn submit_issue_comment(
         &self,
@@ -827,10 +841,21 @@ impl PRReviewSession {
         if let Some(extra) = extra_comments {
             combined.extend(extra.iter().cloned());
         }
-        let created = self
-            .client
-            .submit_review(owner, repo, number, event, body, Some(&combined), commit_id.as_deref())
-            .await?;
+        let created = if combined.is_empty() {
+            if let Some(pending_rid) = self.find_pending_review_id(&key) {
+                self.client
+                    .submit_pending_review(owner, repo, number, pending_rid, event, body)
+                    .await?
+            } else {
+                self.client
+                    .submit_review(owner, repo, number, event, body, Some(&combined), commit_id.as_deref())
+                    .await?
+            }
+        } else {
+            self.client
+                .submit_review(owner, repo, number, event, body, Some(&combined), commit_id.as_deref())
+                .await?
+        };
         if include_drafts {
             let mut inner = self.inner.lock().unwrap();
             inner.pending_drafts.insert(key.clone(), Vec::new());
@@ -997,6 +1022,10 @@ mod tests {
                     list.push(item.clone());
                     return Ok(Self::resp(201, item));
                 }
+                if method == "POST" && url.ends_with("/reviews/77/events") {
+                    self.pending_review_present.store(false, Ordering::SeqCst);
+                    return Ok(Self::resp(200, json!({"id": 77, "state": "COMMENTED"})));
+                }
                 if method == "POST" && url.contains("/replies") {
                     if self.fail_rest_reply_404.load(Ordering::SeqCst) {
                         return Ok(Self::resp(404, json!({"message": "Not Found"})));
@@ -1035,7 +1064,8 @@ mod tests {
                     }
                     if q.contains("reviewThreads") {
                         let rbody = self.review_body.lock().unwrap().clone();
-                        let mut comments = vec![json!({"id": "PRRC_901", "databaseId": 901, "body": rbody, "createdAt": "2026-12-15T00:00:00Z", "updatedAt": "", "url": "", "author": {"login": "vvasuki"}, "replyTo": null})];
+                        let rev_state = if self.pending_review_present.load(Ordering::SeqCst) { "PENDING" } else { "COMMENTED" };
+                        let mut comments = vec![json!({"id": "PRRC_901", "databaseId": 901, "body": rbody, "createdAt": "2026-12-15T00:00:00Z", "updatedAt": "", "url": "", "author": {"login": "vvasuki"}, "replyTo": null, "pullRequestReview": {"databaseId": 77, "state": rev_state}})];
                         comments.extend(self.thread_replies.lock().unwrap().iter().cloned());
                         let reviews = if self.pending_review_present.load(Ordering::SeqCst) {
                             json!([{"id": "PRR_77", "databaseId": 77, "state": "PENDING", "body": "", "submittedAt": "", "url": "", "author": {"login": "vvasuki"}}])
@@ -1179,6 +1209,27 @@ mod tests {
         assert_eq!(detail.review_threads[0].comments.len(), 2);
         assert_eq!(detail.review_threads[0].comments[1].body, "pending reply");
         assert!(tr.graphql_calls.lock().unwrap().iter().any(|q| q.contains("addPullRequestReviewThreadReply")));
+    }
+
+    #[tokio::test]
+    async fn github_pending_review_counts_and_submit_pending_review() {
+        let mock = SessionMockTransport::new();
+        mock.pending_review_present.store(true, Ordering::SeqCst);
+        let tr = Arc::new(mock);
+        let client = Arc::new(GitHubClient::with_transport(Some("tok".to_string()), tr));
+        let session = PRReviewSession::new(client, "o");
+
+        let detail = session.get_pr("o", "r", 1, false, "word", "none", false).await.unwrap();
+        assert!(detail.review_threads[0].is_pending);
+        assert!(detail.review_threads[0].comments[0].is_pending);
+        assert_eq!(detail.summary.github_pending_comment_count, 1);
+
+        let (_sub, after) = session
+            .submit_review("o", "r", 1, "COMMENT", "", true, None, "word", "none", false)
+            .await
+            .unwrap();
+        assert!(!after.review_threads[0].is_pending);
+        assert_eq!(after.summary.github_pending_comment_count, 0);
     }
 
     #[test]
