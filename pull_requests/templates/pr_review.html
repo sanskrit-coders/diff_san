@@ -3633,10 +3633,10 @@ async function submitReplyIdx(tk) {
       prDetailReqSeq += 1;
       activePrData = data.pr;
       renderActivePr();
-      setStatus("Reply posted", 2500);
+      setStatus(data?.created?.is_pending ? "Reply added to pending review" : "Reply posted", 2500);
     } else {
       if (data?.pr) syncPrSummaryListAfterUpdate(data.pr, { skipRemoval: true, rerenderSidebar: true });
-      setStatus(`Reply posted on ${repo}#${number}`, 3000);
+      setStatus(`${data?.created?.is_pending ? "Reply added to pending review" : "Reply posted"} on ${repo}#${number}`, 3000);
     }
     ok = true;
   } catch (e) {

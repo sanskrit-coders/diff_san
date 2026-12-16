@@ -1951,16 +1951,27 @@ impl GitHubClient {
               id databaseId body createdAt updatedAt url
               author { login }
               replyTo { databaseId }
+              pullRequestReview { databaseId state }
             }
           }
         }
         "#;
         let data = self.graphql(gql, &json!({"input": input})).await?;
-        Ok(data
+        let mut comment = data
             .get("addPullRequestReviewThreadReply")
             .and_then(|v| v.get("comment"))
             .cloned()
-            .unwrap_or(json!({})))
+            .unwrap_or(json!({}));
+        if let Some(obj) = comment.as_object_mut() {
+            let is_pend = obj
+                .get("pullRequestReview")
+                .and_then(|v| v.get("state"))
+                .and_then(|v| v.as_str())
+                .map(|s| s.eq_ignore_ascii_case("PENDING"))
+                .unwrap_or(false);
+            obj.insert("is_pending".to_string(), json!(is_pend));
+        }
+        Ok(comment)
     }
 
     #[allow(clippy::too_many_arguments)]
