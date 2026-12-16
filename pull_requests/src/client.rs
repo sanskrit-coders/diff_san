@@ -2051,6 +2051,60 @@ impl GitHubClient {
     }
 
     #[allow(clippy::too_many_arguments)]
+    pub async fn create_pending_review_with_comment(
+        &self,
+        owner: &str,
+        repo: &str,
+        number: i64,
+        path: &str,
+        line: i64,
+        side: &str,
+        body: &str,
+        commit_id: Option<&str>,
+        start_line: Option<i64>,
+        start_side: Option<&str>,
+    ) -> ClientResult<Value> {
+        let text = body.trim();
+        if text.is_empty() {
+            return Err(ClientError::Invalid("Comment body cannot be empty".to_string()));
+        }
+        if path.trim().is_empty() {
+            return Err(ClientError::Invalid("Comment file path cannot be empty".to_string()));
+        }
+        let (line_int, side_norm, start_int, start_side_norm) = validate_comment_line_args(line, side, start_line, start_side)?;
+        let o = safe_segment(owner, "owner")?;
+        let r = safe_segment(repo, "repo")?;
+        let mut commit = commit_id.unwrap_or("").to_string();
+        if commit.is_empty() {
+            let pr_raw = self.rest_get_json(&format!("/repos/{}/{}/pulls/{}", o, r, number), Vec::new(), None).await?;
+            commit = jstr(&jobj(&pr_raw, "head"), "sha");
+        }
+        let mut comment_entry = json!({
+            "path": path,
+            "line": line_int,
+            "side": side_norm,
+            "body": text,
+        });
+        if let (Some(si), Some(ss)) = (start_int, &start_side_norm) {
+            if let Some(obj) = comment_entry.as_object_mut() {
+                obj.insert("start_line".to_string(), json!(si));
+                obj.insert("start_side".to_string(), json!(ss));
+            }
+        }
+        let mut payload = json!({
+            "comments": [comment_entry],
+        });
+        if !commit.is_empty() {
+            payload.as_object_mut().unwrap().insert("commit_id".to_string(), json!(commit));
+        }
+        let mut res = self.rest_post(&format!("/repos/{}/{}/pulls/{}/reviews", o, r, number), &payload).await?;
+        if let Some(obj) = res.as_object_mut() {
+            obj.insert("is_pending".to_string(), json!(true));
+        }
+        Ok(res)
+    }
+
+    #[allow(clippy::too_many_arguments)]
     pub async fn submit_review(
         &self,
         owner: &str,

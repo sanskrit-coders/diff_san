@@ -145,7 +145,13 @@ pub struct EditCommentBodyRequest {
 }
 
 #[derive(Debug, Clone, Deserialize)]
-pub struct DraftCommentRequest {
+pub struct PendingCommentRequest {
+    #[serde(default = "default_diff_mode")]
+    pub diff_mode: String,
+    #[serde(default = "default_normalize")]
+    pub normalize: String,
+    #[serde(default)]
+    pub ignore_punct: bool,
     pub path: String,
     pub line: i64,
     #[serde(default = "default_side")]
@@ -155,6 +161,8 @@ pub struct DraftCommentRequest {
     pub start_line: Option<i64>,
     #[serde(default)]
     pub start_side: Option<String>,
+    #[serde(default)]
+    pub commit_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -390,19 +398,12 @@ impl<T> IntoApiResult<T> for Result<T, SessionError> {
     }
 }
 
-fn pr_detail_payload(session: &PRReviewSession, detail: &PullRequestDetail) -> Value {
-    let mut v = detail.to_value();
-    if let Some(obj) = v.as_object_mut() {
-        obj.insert(
-            "pending_drafts".to_string(),
-            json!(session.get_drafts(&detail.summary.owner, &detail.summary.repo, detail.summary.number)),
-        );
-    }
-    v
+fn pr_detail_payload(_session: &PRReviewSession, detail: &PullRequestDetail) -> Value {
+    detail.to_value()
 }
 
 fn pr_list_payload(
-    session: &PRReviewSession,
+    _session: &PRReviewSession,
     owner: &str,
     state: &str,
     prs: &[crate::models::PullRequestSummary],
@@ -420,10 +421,7 @@ fn pr_list_payload(
             .map(|p| {
                 let mut v = serde_json::to_value(p).unwrap_or(Value::Null);
                 if let Some(obj) = v.as_object_mut() {
-                    let local_cnt = session.get_drafts(&p.owner, &p.repo, p.number).len() as i64;
-                    let total_pending = local_cnt + p.github_pending_comment_count;
-                    obj.insert("local_pending_draft_count".to_string(), json!(local_cnt));
-                    obj.insert("pending_draft_count".to_string(), json!(total_pending));
+                    obj.insert("pending_draft_count".to_string(), json!(p.github_pending_comment_count));
                 }
                 v
             })
@@ -660,45 +658,33 @@ async fn api_reply(
     }
 }
 
-async fn api_add_draft(
+async fn api_add_pending_comment(
     State(store): State<Arc<AppStore>>,
     Path((owner, repo, number)): Path<(String, String, i64)>,
-    Json(req): Json<DraftCommentRequest>,
+    Json(req): Json<PendingCommentRequest>,
 ) -> Response {
-    match store.session.add_draft(
-        &owner,
-        &repo,
-        number,
-        &req.path,
-        req.line,
-        &req.side,
-        &req.body,
-        req.start_line,
-        req.start_side.as_deref(),
-    ) {
-        Ok(draft) => Json(json!({"draft": draft, "pending_drafts": store.session.get_drafts(&owner, &repo, number)})).into_response(),
-        Err(e) => map_session_error(e),
-    }
-}
-
-async fn api_delete_draft(
-    State(store): State<Arc<AppStore>>,
-    Path((owner, repo, number, draft_id)): Path<(String, String, i64, String)>,
-) -> Response {
-    if !store.session.delete_draft(&owner, &repo, number, &draft_id) {
-        return detail_response(StatusCode::NOT_FOUND, &format!("Draft comment '{}' not found", draft_id));
-    }
-    Json(json!({"removed": true, "pending_drafts": store.session.get_drafts(&owner, &repo, number)})).into_response()
-}
-
-async fn api_update_draft(
-    State(store): State<Arc<AppStore>>,
-    Path((owner, repo, number, draft_id)): Path<(String, String, i64, String)>,
-    Json(req): Json<EditCommentBodyRequest>,
-) -> Response {
-    match store.session.update_draft(&owner, &repo, number, &draft_id, &req.body) {
-        Ok(draft) => Json(json!({"draft": draft, "pending_drafts": store.session.get_drafts(&owner, &repo, number)})).into_response(),
-        Err(e) => map_session_error(e),
+    match store
+        .session
+        .add_pending_comment(
+            &owner,
+            &repo,
+            number,
+            &req.path,
+            req.line,
+            &req.side,
+            &req.body,
+            req.start_line,
+            req.start_side.as_deref(),
+            req.commit_id.as_deref(),
+            &req.diff_mode,
+            &req.normalize,
+            req.ignore_punct,
+        )
+        .await
+        .into_api()
+    {
+        Ok((created, detail)) => Json(json!({"created": created, "pr": pr_detail_payload(&store.session, &detail)})).into_response(),
+        Err(resp) => resp,
     }
 }
 
@@ -918,10 +904,8 @@ pub fn create_router(store: Arc<AppStore>) -> Router {
         .route("/api/pr/{owner}/{repo}/{number}/file_full", get(api_file_full))
         .route("/api/pr/{owner}/{repo}/{number}/issue_comment", post(api_issue_comment))
         .route("/api/pr/{owner}/{repo}/{number}/inline_comment", post(api_inline_comment))
+        .route("/api/pr/{owner}/{repo}/{number}/pending_comment", post(api_add_pending_comment))
         .route("/api/pr/{owner}/{repo}/{number}/reply", post(api_reply))
-        .route("/api/pr/{owner}/{repo}/{number}/draft_comment", post(api_add_draft))
-        .route("/api/pr/{owner}/{repo}/{number}/draft_comment/{draft_id}", delete(api_delete_draft))
-        .route("/api/pr/{owner}/{repo}/{number}/draft_comment/{draft_id}", patch(api_update_draft))
         .route("/api/pr/{owner}/{repo}/{number}/review_comment/{comment_id}", patch(api_edit_review_comment))
         .route("/api/pr/{owner}/{repo}/{number}/review_comment/{comment_id}", delete(api_delete_review_comment))
         .route("/api/pr/{owner}/{repo}/{number}/issue_comment/{comment_id}", patch(api_edit_issue_comment))
@@ -949,11 +933,15 @@ mod tests {
 
     struct ServerMockTransport {
         issue_comments: Mutex<Vec<Value>>,
+        pending_comments: Mutex<Vec<Value>>,
     }
 
     impl ServerMockTransport {
         fn new() -> Self {
-            Self { issue_comments: Mutex::new(Vec::new()) }
+            Self {
+                issue_comments: Mutex::new(Vec::new()),
+                pending_comments: Mutex::new(Vec::new()),
+            }
         }
         fn resp(status: u16, v: Value) -> TransportResponse {
             TransportResponse {
@@ -983,13 +971,38 @@ mod tests {
                     list.push(item.clone());
                     return Ok(Self::resp(201, item));
                 }
+                if method == "POST" && url.ends_with("/pulls/1/reviews") {
+                    let body = req.body.as_ref().and_then(|b| b.get("comments")).and_then(|v| v.as_array()).and_then(|a| a.first()).and_then(|c| c.get("body")).and_then(|v| v.as_str()).unwrap_or("").to_string();
+                    let mut pends = self.pending_comments.lock().unwrap();
+                    pends.push(json!({
+                        "id": "PRRC_801",
+                        "databaseId": 801,
+                        "body": body,
+                        "createdAt": "2026-12-16T00:00:00Z",
+                        "updatedAt": "",
+                        "url": "",
+                        "author": {"login": "vvasuki"},
+                        "replyTo": null,
+                        "pullRequestReview": {"databaseId": 88, "state": "PENDING"}
+                    }));
+                    return Ok(Self::resp(200, json!({"id": 88, "node_id": "PRR_88", "state": "PENDING"})));
+                }
                 if method == "POST" && url.ends_with("/graphql") {
                     let q = req.body.as_ref().and_then(|b| b.get("query")).and_then(|v| v.as_str()).unwrap_or("");
                     if q.contains("reviewThreads") {
+                        let pends = self.pending_comments.lock().unwrap().clone();
+                        let (reviews, threads) = if pends.is_empty() {
+                            (json!([]), json!([]))
+                        } else {
+                            (
+                                json!([{"id": "PRR_88", "databaseId": 88, "state": "PENDING", "body": "", "submittedAt": "", "url": "", "author": {"login": "vvasuki"}}]),
+                                json!([{"id": "PRRT_801", "isResolved": false, "isOutdated": false, "path": "a.md", "line": 1, "originalLine": 1, "diffSide": "RIGHT", "comments": {"nodes": pends}}]),
+                            )
+                        };
                         return Ok(Self::resp(200, json!({"data": {"repository": {"pullRequest": {
                             "merged": false, "mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN", "reviewDecision": null,
-                            "reviews": {"nodes": []},
-                            "reviewThreads": {"pageInfo": {"hasNextPage": false, "endCursor": null}, "nodes": []}
+                            "reviews": {"nodes": reviews},
+                            "reviewThreads": {"pageInfo": {"hasNextPage": false, "endCursor": null}, "nodes": threads}
                         }}}})));
                     }
                     return Ok(Self::resp(200, json!({"data": {}})));
@@ -1047,27 +1060,20 @@ mod tests {
         let http = reqwest::Client::new();
         let base = format!("http://{}", addr);
         let add_resp: Value = http
-            .post(format!("{}/api/pr/o/r/1/draft_comment", base))
-            .json(&json!({"path": "a.md", "line": 1, "side": "RIGHT", "body": "initial draft"}))
+            .post(format!("{}/api/pr/o/r/1/pending_comment", base))
+            .json(&json!({"path": "a.md", "line": 1, "side": "RIGHT", "body": "initial pending on github"}))
             .send()
             .await
             .unwrap()
             .json()
             .await
             .unwrap();
-        let draft_id = add_resp["draft"]["draft_id"].as_str().unwrap().to_string();
-
-        let patch_resp: Value = http
-            .patch(format!("{}/api/pr/o/r/1/draft_comment/{}", base, draft_id))
-            .json(&json!({"body": "edited draft"}))
-            .send()
-            .await
-            .unwrap()
-            .json()
-            .await
-            .unwrap();
-        assert_eq!(patch_resp["draft"]["body"].as_str(), Some("edited draft"));
-        assert_eq!(patch_resp["pending_drafts"][0]["body"].as_str(), Some("edited draft"));
+        assert_eq!(add_resp["created"]["is_pending"].as_bool(), Some(true));
+        assert_eq!(add_resp["pr"]["summary"]["github_pending_comment_count"].as_i64(), Some(1));
+        assert_eq!(
+            add_resp["pr"]["review_threads"][0]["comments"][0]["body"].as_str(),
+            Some("initial pending on github")
+        );
 
         let post_resp: Value = http
             .post(format!("{}/api/pr/o/r/1/issue_comment", base))
@@ -1087,7 +1093,8 @@ mod tests {
     fn pr_review_html_js_supports_draft_navigation_and_passes_node_check() {
         let html = load_html_template(false);
         assert!(html.contains(".thread-box, .thread-comment, .draft-chip"));
-        assert!(html.contains("data-draft-id="));
+        assert!(html.contains("/pending_comment"));
+        assert!(!html.contains("Pending (local)"));
         assert!(html.contains("Alt+D / Alt+Shift+D for unresolved &amp; draft"));
 
         if let Ok(node) = which_node() {
@@ -1145,11 +1152,16 @@ vm.runInContext({code_json}, sandbox);
 (async () => {{
   let pendingResolve = null;
   sandbox.apiJson = (url, opts) => {{
-    if (url.endsWith("/draft_comment/draft_1") && opts && opts.method === "PATCH") {{
+    if (url.endsWith("/review_comment/801") && opts && opts.method === "PATCH") {{
       const parsed = JSON.parse(opts.body);
       return Promise.resolve({{
-        draft: {{ draft_id: "draft_1", body: parsed.body }},
-        pending_drafts: [{{ draft_id: "draft_1", path: "a.md", line: 1, side: "RIGHT", body: parsed.body }}],
+        updated: {{ id: 801, body: parsed.body }},
+        pr: {{
+          summary: {{ owner: "o", repo: "r", number: 2, repo_full_name: "o/r", state: "open", title: "PR2" }},
+          files: [], issue_comments: [], reviews: [{{ id: 88, state: "PENDING", author: "vvasuki", body: "" }}],
+          review_threads: [{{ id: "PRRT_801", path: "a.md", line: 1, side: "RIGHT", is_resolved: false, is_outdated: false, is_pending: true, comments: [{{ id: 801, is_pending: true, body: parsed.body }}] }}],
+          commits: [], commits_count: 0, conflicts: []
+        }},
       }});
     }}
     if (url.endsWith("/1/issue_comment")) {{
@@ -1166,7 +1178,7 @@ vm.runInContext({code_json}, sandbox);
           summary: {{ owner: "o", repo: "r", number: 2, repo_full_name: "o/r", state: "open", title: "PR2" }},
           files: [], issue_comments: [], reviews: [],
           review_threads: [{{ id: "PRRT_1", path: "a.md", line: 1, side: "RIGHT", is_resolved: false, is_outdated: false, comments: [{{ id: 901, body: "root" }}, {{ id: 910, body: parsed.body }}] }}],
-          pending_drafts: [], commits: [], commits_count: 0, conflicts: []
+          commits: [], commits_count: 0, conflicts: []
         }}
       }});
     }}
@@ -1176,42 +1188,42 @@ vm.runInContext({code_json}, sandbox);
     throw new Error("unexpected apiJson call: " + url);
   }};
 
-  // 1. Draft edit saves cleanly and clears activeCommentEdit.
+  // 1. Pending review comment edit saves cleanly and clears activeCommentEdit.
   vm.runInContext(`
     activePrKey = {{ owner: "o", repo: "r", number: 2 }};
     activePrData = {{
       summary: {{ owner: "o", repo: "r", number: 2, repo_full_name: "o/r", state: "open", title: "PR2", author: "v", base_ref: "main", head_ref: "feat", additions: 1, deletions: 0, url: "https://github.com/o/r/pull/2" }},
-      files: [], issue_comments: [], reviews: [], review_threads: [],
-      pending_drafts: [{{ draft_id: "draft_1", path: "a.md", line: 1, side: "RIGHT", body: "old draft" }}],
+      files: [], issue_comments: [], reviews: [{{ id: 88, state: "PENDING", author: "vvasuki", body: "" }}],
+      review_threads: [{{ id: "PRRT_801", path: "a.md", line: 1, side: "RIGHT", is_resolved: false, is_outdated: false, is_pending: true, comments: [{{ id: 801, is_pending: true, body: "old pending" }}] }}],
       commits: [], commits_count: 0, conflicts: []
     }};
-    startEditComment("draft", "draft_1", "inline");
+    startEditComment("review_comment", "801", "inline");
   `, sandbox);
-  makeEl("commentEditInput", {{ value: "updated draft text" }});
+  makeEl("commentEditInput", {{ value: "updated pending text" }});
   makeEl("commentEditError");
   makeEl("saveCommentEditBtn");
   assert.ok(vm.runInContext("activeCommentEdit !== null", sandbox));
   await sandbox.saveEditComment();
   assert.equal(vm.runInContext("activeCommentEdit", sandbox), null);
-  assert.equal(vm.runInContext("activePrData.pending_drafts[0].body", sandbox), "updated draft text");
+  assert.equal(vm.runInContext("activePrData.review_threads[0].comments[0].body", sandbox), "updated pending text");
 
   // 2. Saving in PR 1 while switching to PR 2 must NOT overwrite PR 2's activePrData or draft box.
   vm.runInContext(`
     activePrKey = {{ owner: "o", repo: "r", number: 1 }};
-    activePrData = {{ summary: {{ owner: "o", repo: "r", number: 1, repo_full_name: "o/r", state: "open" }}, files: [], issue_comments: [], reviews: [], review_threads: [], pending_drafts: [], commits: [], commits_count: 0, conflicts: [] }};
+    activePrData = {{ summary: {{ owner: "o", repo: "r", number: 1, repo_full_name: "o/r", state: "open" }}, files: [], issue_comments: [], reviews: [], review_threads: [], commits: [], commits_count: 0, conflicts: [] }};
   `, sandbox);
   const reviewBox = makeEl("prReviewBody", {{ value: "comment for PR1" }});
   const submitProm = sandbox.submitIssueComment();
   assert.ok(pendingResolve, "issue_comment request should be in flight");
   vm.runInContext(`
     activePrKey = {{ owner: "o", repo: "r", number: 2 }};
-    activePrData = {{ summary: {{ owner: "o", repo: "r", number: 2, repo_full_name: "o/r", state: "open", title: "PR2" }}, files: [], issue_comments: [], reviews: [], review_threads: [], pending_drafts: [], commits: [], commits_count: 0, conflicts: [] }};
+    activePrData = {{ summary: {{ owner: "o", repo: "r", number: 2, repo_full_name: "o/r", state: "open", title: "PR2" }}, files: [], issue_comments: [], reviews: [], review_threads: [], commits: [], commits_count: 0, conflicts: [] }};
     prReviewDraftText = "typing in PR2";
   `, sandbox);
   reviewBox.value = "typing in PR2";
   pendingResolve({{
     created: {{ id: 1 }},
-    pr: {{ summary: {{ owner: "o", repo: "r", number: 1, repo_full_name: "o/r", state: "open", title: "PR1" }}, files: [], issue_comments: [{{ id: 1, body: "comment for PR1" }}], reviews: [], review_threads: [], pending_drafts: [], commits: [], commits_count: 0, conflicts: [] }}
+    pr: {{ summary: {{ owner: "o", repo: "r", number: 1, repo_full_name: "o/r", state: "open", title: "PR1" }}, files: [], issue_comments: [{{ id: 1, body: "comment for PR1" }}], reviews: [], review_threads: [], commits: [], commits_count: 0, conflicts: [] }}
   }});
   await submitProm;
   assert.equal(vm.runInContext("activePrData.summary.number", sandbox), 2);
@@ -1228,7 +1240,7 @@ vm.runInContext({code_json}, sandbox);
   // 4. Comment reply shows inline errors (empty / API error) and posts comment_id, thread_id, body.
   vm.runInContext(`
     activePrKey = {{ owner: "o", repo: "r", number: 2 }};
-    activePrData = {{ summary: {{ owner: "o", repo: "r", number: 2, repo_full_name: "o/r", state: "open", title: "PR2" }}, files: [], issue_comments: [], reviews: [], review_threads: [{{ id: "PRRT_1", path: "a.md", line: 1, side: "RIGHT", is_resolved: false, is_outdated: false, comments: [{{ id: 901, body: "root" }}] }}], pending_drafts: [], commits: [], commits_count: 0, conflicts: [] }};
+    activePrData = {{ summary: {{ owner: "o", repo: "r", number: 2, repo_full_name: "o/r", state: "open", title: "PR2" }}, files: [], issue_comments: [], reviews: [], review_threads: [{{ id: "PRRT_1", path: "a.md", line: 1, side: "RIGHT", is_resolved: false, is_outdated: false, comments: [{{ id: 901, body: "root" }}] }}], commits: [], commits_count: 0, conflicts: [] }};
     threadRegistry = [{{ id: "PRRT_1", comments: [{{ id: 901, body: "root" }}] }}];
   `, sandbox);
   const replyInp = makeEl("replyInput_0", {{ value: "" }});
@@ -1293,7 +1305,7 @@ vm.runInContext({code_json}, sandbox);
   assert.equal(refreshed, true);
   assert.equal(sandbox.shouldAutoRefreshPrFromGithub(baseNow + 60000), false);
 
-  // 6. Pending count includes GitHub-side PENDING review comments alongside local pending drafts.
+  // 6. Pending count reflects GitHub-side PENDING review comments.
   vm.runInContext(`
     activePrKey = {{ owner: "o", repo: "r", number: 370 }};
     activePrData = {{
@@ -1303,12 +1315,11 @@ vm.runInContext({code_json}, sandbox);
         {{ id: "PRRT_1", is_resolved: false, is_pending: true, comments: [{{ id: 1, is_pending: true, body: "p1" }}] }},
         {{ id: "PRRT_2", is_resolved: false, is_pending: true, comments: [{{ id: 2, is_pending: true, body: "p2" }}] }}
       ],
-      pending_drafts: [{{ draft_id: "draft_1", body: "local1" }}],
       commits: [], commits_count: 0, conflicts: []
     }};
   `, sandbox);
   assert.equal(sandbox.countGithubPendingComments(vm.runInContext("activePrData.review_threads", sandbox)), 2);
-  assert.equal(sandbox.getPrSummaryPendingCount({{ owner: "o", repo: "r", number: 370 }}), 3);
+  assert.equal(sandbox.getPrSummaryPendingCount({{ owner: "o", repo: "r", number: 370 }}), 2);
 }})().catch((e) => {{ console.error(e); process.exit(1); }});
 "#,
                 code_json = serde_json::to_string(&stripped_init).unwrap(),

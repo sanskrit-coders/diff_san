@@ -9,7 +9,6 @@
   const staticChangelistRawCache = {};
   const staticRepoPrsCache = {};
   const staticFileContentCache = {};
-  const staticDraftStore = {};
   const staticRecentPrs = _loadRecentPrs();
   let staticRepoTarget = null; // { owner, repo } when browsing a repo's PR list
   let staticAuthUser = null;
@@ -154,14 +153,24 @@
     return out;
   }
 
-  async function _ghGraphQl(query, variables = {}) {
+  async function _ghGraphQl(query, variables = {}, { throwOnError = false } = {}) {
     const tok = getStaticGithubToken();
-    if (!tok) return null;
+    if (!tok) {
+      if (throwOnError) throw new Error("GitHub token is required for GraphQL operations.");
+      return null;
+    }
     try {
       const res = await _ghRequest("/graphql", { method: "POST", body: { query, variables } });
-      if (res && res.errors && res.errors.length) return null;
+      if (res && res.errors && res.errors.length) {
+        const msg = res.errors.map(e => e?.message || JSON.stringify(e)).join("; ");
+        if (throwOnError) throw new Error(`GitHub GraphQL error: ${msg}`);
+        if (typeof showError === "function") showError(`GitHub GraphQL warning: ${msg}`);
+        return null;
+      }
       return res ? res.data : null;
-    } catch (_) {
+    } catch (e) {
+      if (throwOnError) throw e;
+      if (typeof showError === "function") showError(`GitHub GraphQL warning: ${e?.message || e}`);
       return null;
     }
   }
@@ -171,12 +180,37 @@
       repository(owner:$owner, name:$repo) {
         pullRequest(number:$number) {
           reviewDecision
+          reviews(last:20, states:[PENDING]) {
+            nodes {
+              id
+              databaseId
+              state
+              body
+              submittedAt
+              url
+              author { login }
+            }
+          }
           reviewThreads(first:100) {
             nodes {
               id
               isResolved
               isOutdated
-              comments(first:1) { nodes { databaseId } }
+              path
+              line
+              originalLine
+              diffSide
+              comments(first:20) {
+                nodes {
+                  id
+                  databaseId
+                  body
+                  createdAt
+                  url
+                  author { login }
+                  pullRequestReview { databaseId state }
+                }
+              }
             }
           }
         }
@@ -184,7 +218,7 @@
     }`;
     const g = await _ghGraphQl(query, { owner, repo, number: Number(number) });
     const pr = g?.repository?.pullRequest;
-    if (!pr) return { reviewDecision: null, byRootId: {} };
+    if (!pr) return { reviewDecision: null, byRootId: {}, pendingReviews: [], graphqlThreads: null };
     const byRootId = {};
     for (const node of (pr.reviewThreads?.nodes || [])) {
       const dbId = node?.comments?.nodes?.[0]?.databaseId;
@@ -196,7 +230,12 @@
         };
       }
     }
-    return { reviewDecision: pr.reviewDecision || null, byRootId };
+    return {
+      reviewDecision: pr.reviewDecision || null,
+      byRootId,
+      pendingReviews: pr.reviews?.nodes || [],
+      graphqlThreads: pr.reviewThreads?.nodes || null,
+    };
   }
 
   function _countUnresolvedComments(threads) {
@@ -304,13 +343,46 @@
 
   function _buildPrDetailFromRaw(rawBundle, opts) {
     const { owner, repo, prObj, rawFiles, rawCommits, rawReviewComments, rawIssueComments, rawReviews, resolvedInfo, isSample } = rawBundle;
-    const threads = _groupReviewThreads(rawReviewComments, resolvedInfo?.byRootId || {});
+    let threads = null;
+    if (Array.isArray(resolvedInfo?.graphqlThreads)) {
+      threads = resolvedInfo.graphqlThreads.map(node => {
+        const comments = (node.comments?.nodes || []).map(c => ({
+          id: Number(c.databaseId || 0),
+          node_id: c.id || null,
+          author: c.author?.login || "unknown",
+          body: c.body || "",
+          created_at: c.createdAt || "",
+          url: c.url || "",
+          is_pending: String(c.pullRequestReview?.state || "").toUpperCase() === "PENDING",
+        }));
+        return {
+          id: node.id,
+          path: node.path || "",
+          line: node.line ?? node.originalLine ?? null,
+          original_line: node.originalLine ?? node.line ?? null,
+          side: node.diffSide || "RIGHT",
+          is_resolved: Boolean(node.isResolved),
+          is_outdated: Boolean(node.isOutdated),
+          is_pending: comments.some(c => c.is_pending),
+          comments,
+        };
+      });
+    } else {
+      threads = _groupReviewThreads(rawReviewComments, resolvedInfo?.byRootId || {});
+    }
+    let ghPendingCount = 0;
+    for (const t of threads) {
+      for (const c of (t.comments || [])) {
+        if (c.is_pending) ghPendingCount += 1;
+      }
+    }
     const summary = _normalizePrSummary(owner, repo, prObj, {
       reviewDecision: resolvedInfo?.reviewDecision || null,
       commentCount: (rawIssueComments || []).length,
       threadCount: threads.length,
       unresolvedCommentCount: _countUnresolvedComments(threads),
     });
+    summary.github_pending_comment_count = ghPendingCount;
     const commits = (rawCommits || []).map(c => {
       const msg = c.commit?.message || c.message || "";
       const title = msg.split(/\r?\n/, 1)[0] || "";
@@ -334,13 +406,27 @@
     }));
     const reviews = (rawReviews || []).map(r => ({
       id: Number(r.id),
+      node_id: r.node_id || null,
       author: r.user?.login || "unknown",
       state: r.state || "COMMENTED",
       body: r.body || "",
       submitted_at: r.submitted_at || "",
       url: r.html_url || "",
     }));
-    const key = _prKeyStr(owner, repo, summary.number);
+    for (const prRev of (resolvedInfo?.pendingReviews || [])) {
+      const rid = Number(prRev.databaseId || 0);
+      if (rid && !reviews.some(r => Number(r.id) === rid)) {
+        reviews.push({
+          id: rid,
+          node_id: prRev.id || null,
+          author: prRev.author?.login || "unknown",
+          state: prRev.state || "PENDING",
+          body: prRev.body || "",
+          submitted_at: prRev.submittedAt || "",
+          url: prRev.url || "",
+        });
+      }
+    }
     return {
       summary,
       body: prObj.body || "",
@@ -358,7 +444,6 @@
       issue_comments: issueComments,
       reviews,
       conflicts: [],
-      pending_drafts: staticDraftStore[key] || [],
       is_sample: Boolean(isSample),
     };
   }
@@ -406,7 +491,8 @@
         text = decodeBase64Utf8(data.content);
       } else if (data && data.download_url) {
         const resp = await fetch(data.download_url);
-        if (resp.ok) text = await resp.text();
+        if (!resp.ok) throw new Error(`Failed to fetch file content (${resp.status}) from GitHub raw URL`);
+        text = await resp.text();
       }
     } catch (e) {
       if (!String(e.message || "").includes("404") && !String(e.message || "").includes("Not found")) throw e;
@@ -800,27 +886,6 @@
       };
     }
 
-    m = path.match(/^\/api\/pr\/([^/]+)\/([^/]+)\/(\d+)\/draft_comment(?:\/([^/]+))?$/);
-    if (m) {
-      const [, owner, repo, numStr, draftId] = m;
-      const key = _prKeyStr(owner, repo, numStr);
-      const list = (staticDraftStore[key] ||= []);
-      let targetDraft = null;
-      if (method === "POST") {
-        targetDraft = { ...reqBody, draft_id: `d_${Date.now()}_${list.length}` };
-        list.push(targetDraft);
-      } else if (method === "PATCH" && draftId) {
-        const nextBody = String(reqBody?.body || "").trim();
-        if (!nextBody) throw new Error("Draft comment body cannot be empty.");
-        targetDraft = list.find(d => String(d.draft_id) === String(draftId)) || null;
-        if (!targetDraft) throw new Error(`Draft comment ${draftId} not found.`);
-        targetDraft.body = nextBody;
-      } else if (method === "DELETE" && draftId) {
-        staticDraftStore[key] = list.filter(d => d.draft_id !== draftId);
-      }
-      return { draft: targetDraft, pending_drafts: staticDraftStore[key] };
-    }
-
     m = path.match(/^\/api\/pr\/([^/]+)\/([^/]+)\/(\d+)\/(review_comment|issue_comment|review_summary)\/(\d+)$/);
     if (m) {
       const [, owner, repo, numStr, editKind, itemId] = m;
@@ -833,6 +898,13 @@
         throw new Error("Sample PR is offline-only and cannot be submitted to GitHub.");
       }
       const base = `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
+      const findCommentNodeId = () => {
+        for (const t of (raw.resolvedInfo?.graphqlThreads || [])) {
+          const c = (t.comments?.nodes || []).find(x => Number(x.databaseId) === Number(itemId));
+          if (c?.id) return c.id;
+        }
+        return null;
+      };
       if (method === "DELETE") {
         if (editKind === "review_summary") {
           throw new Error("Review summaries cannot be deleted on GitHub (edit instead).");
@@ -840,7 +912,13 @@
         const ghPath = editKind === "review_comment"
           ? `${base}/pulls/comments/${Number(itemId)}`
           : `${base}/issues/comments/${Number(itemId)}`;
-        await _ghRequest(ghPath, { method: "DELETE" });
+        try {
+          await _ghRequest(ghPath, { method: "DELETE" });
+        } catch (e) {
+          const nid = editKind === "review_comment" ? findCommentNodeId() : null;
+          if (!nid || !String(e.message || "").includes("Not found")) throw e;
+          await _ghGraphQl(`mutation($id:ID!){ deletePullRequestReviewComment(input:{pullRequestReviewCommentId:$id}){ pullRequestReviewComment{ id } } }`, { id: nid }, { throwOnError: true });
+        }
         const updatedRaw = await _fetchOrGetRawPrBundle(owner, repo, number, true);
         return { deleted: { id: Number(itemId) }, pr: _buildPrDetailFromRaw(updatedRaw, reqBody) };
       }
@@ -848,7 +926,14 @@
       if (!nextBody) throw new Error("Comment body cannot be empty.");
       let updated = null;
       if (editKind === "review_comment") {
-        updated = await _ghRequest(`${base}/pulls/comments/${Number(itemId)}`, { method: "PATCH", body: { body: nextBody } });
+        try {
+          updated = await _ghRequest(`${base}/pulls/comments/${Number(itemId)}`, { method: "PATCH", body: { body: nextBody } });
+        } catch (e) {
+          const nid = findCommentNodeId();
+          if (!nid || !String(e.message || "").includes("Not found")) throw e;
+          const g = await _ghGraphQl(`mutation($id:ID!,$body:String!){ updatePullRequestReviewComment(input:{pullRequestReviewCommentId:$id,body:$body}){ pullRequestReviewComment{ id databaseId body updatedAt } } }`, { id: nid, body: nextBody }, { throwOnError: true });
+          updated = g?.updatePullRequestReviewComment?.pullRequestReviewComment || {};
+        }
       } else if (editKind === "issue_comment") {
         updated = await _ghRequest(`${base}/issues/comments/${Number(itemId)}`, { method: "PATCH", body: { body: nextBody } });
       } else if (editKind === "review_summary") {
@@ -859,51 +944,99 @@
     }
 
     // Remaining write mutations to GitHub require a token
-    m = path.match(/^\/api\/pr\/([^/]+)\/([^/]+)\/(\d+)\/(inline_comment|reply|issue_comment|review|resolve_thread|state|merge)$/);
+    m = path.match(/^\/api\/pr\/([^/]+)\/([^/]+)\/(\d+)\/(inline_comment|pending_comment|reply|issue_comment|review|resolve_thread|state|merge)$/);
     if (m) {
       const [, owner, repo, numStr, action] = m;
       const number = Number(numStr);
       if (!getStaticGithubToken()) {
         throw new Error("Read-only static mode: click '🔑 Token' above to add a GitHub Personal Access Token for posting comments or reviews.");
       }
-      const key = _prKeyStr(owner, repo, number);
       const raw = await _fetchOrGetRawPrBundle(owner, repo, number, false);
       if (raw.isSample) {
         throw new Error("Sample PR is offline-only and cannot be submitted to GitHub.");
       }
       const base = `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
-      if (action === "inline_comment") {
+      let createdRes = null;
+      const findPendingReview = (bundle) => {
+        const pList = (bundle.resolvedInfo?.pendingReviews || []);
+        if (pList.length) return { id: pList[pList.length - 1].databaseId, nodeId: pList[pList.length - 1].id };
+        const r = (bundle.rawReviews || []).slice().reverse().find(x => String(x.state || "").toUpperCase() === "PENDING");
+        return r ? { id: r.id, nodeId: r.node_id } : null;
+      };
+      const addPendingThreadGql = async (reviewNodeId) => {
+        const inp = {
+          pullRequestReviewId: reviewNodeId,
+          path: reqBody.path,
+          line: Number(reqBody.line),
+          side: reqBody.side || "RIGHT",
+          body: reqBody.body,
+        };
+        if (reqBody.start_line) {
+          inp.startLine = Number(reqBody.start_line);
+          inp.startSide = reqBody.start_side || inp.side;
+        }
+        const g = await _ghGraphQl(
+          `mutation($input: AddPullRequestReviewThreadInput!) { addPullRequestReviewThread(input: $input) { thread { id comments(first:1) { nodes { id databaseId body pullRequestReview { databaseId state } } } } } }`,
+          { input: inp },
+          { throwOnError: true }
+        );
+        const node = g?.addPullRequestReviewThread?.thread?.comments?.nodes?.[0] || {};
+        return { ...node, is_pending: true };
+      };
+      if (action === "pending_comment") {
+        const pend = findPendingReview(raw);
+        if (pend?.nodeId) {
+          createdRes = await addPendingThreadGql(pend.nodeId);
+        } else {
+          const commentEntry = { path: reqBody.path, line: Number(reqBody.line), side: reqBody.side || "RIGHT", body: reqBody.body };
+          if (reqBody.start_line) { commentEntry.start_line = Number(reqBody.start_line); commentEntry.start_side = reqBody.start_side || commentEntry.side; }
+          try {
+            const rev = await _ghRequest(`${base}/pulls/${number}/reviews`, { method: "POST", body: { commit_id: raw.prObj.head?.sha, comments: [commentEntry] } });
+            createdRes = { ...rev, is_pending: true };
+          } catch (e) {
+            if (!String(e.message || "").toLowerCase().includes("only have one pending review")) throw e;
+            const freshRaw = await _fetchOrGetRawPrBundle(owner, repo, number, true);
+            const pend2 = findPendingReview(freshRaw);
+            if (!pend2?.nodeId) throw e;
+            createdRes = await addPendingThreadGql(pend2.nodeId);
+          }
+        }
+      } else if (action === "inline_comment") {
         const payload = { body: reqBody.body, commit_id: raw.prObj.head?.sha, path: reqBody.path, line: Number(reqBody.line), side: reqBody.side || "RIGHT" };
         if (reqBody.start_line) { payload.start_line = Number(reqBody.start_line); payload.start_side = reqBody.start_side || payload.side; }
-        await _ghRequest(`${base}/pulls/${number}/comments`, { method: "POST", body: payload });
-      } else if (action === "reply") {
-        await _ghRequest(`${base}/pulls/${number}/comments/${Number(reqBody.comment_id)}/replies`, { method: "POST", body: { body: reqBody.body } });
-      } else if (action === "issue_comment") {
-        await _ghRequest(`${base}/issues/${number}/comments`, { method: "POST", body: { body: reqBody.body } });
-      } else if (action === "review") {
-        const drafts = reqBody.include_drafts ? (staticDraftStore[key] || []) : [];
-        const bodyObj = { event: reqBody.event || "COMMENT", body: reqBody.body || "" };
-        if (drafts.length) {
-          bodyObj.comments = drafts.map(d => ({
-            path: d.path,
-            line: Number(d.line),
-            side: d.side || "RIGHT",
-            body: d.body,
-            ...(d.start_line ? { start_line: Number(d.start_line), start_side: d.start_side || d.side || "RIGHT" } : {}),
-          }));
+        try {
+          createdRes = await _ghRequest(`${base}/pulls/${number}/comments`, { method: "POST", body: payload });
+        } catch (e) {
+          if (!String(e.message || "").toLowerCase().includes("only have one pending review")) throw e;
+          const freshRaw = await _fetchOrGetRawPrBundle(owner, repo, number, true);
+          const pend = findPendingReview(freshRaw);
+          if (!pend?.nodeId) throw e;
+          createdRes = await addPendingThreadGql(pend.nodeId);
         }
-        await _ghRequest(`${base}/pulls/${number}/reviews`, { method: "POST", body: bodyObj });
-        if (drafts.length) staticDraftStore[key] = [];
+      } else if (action === "reply") {
+        createdRes = await _ghRequest(`${base}/pulls/${number}/comments/${Number(reqBody.comment_id)}/replies`, { method: "POST", body: { body: reqBody.body } });
+      } else if (action === "issue_comment") {
+        createdRes = await _ghRequest(`${base}/issues/${number}/comments`, { method: "POST", body: { body: reqBody.body } });
+      } else if (action === "review") {
+        const pend = findPendingReview(raw);
+        if (pend?.id) {
+          const evPayload = { event: reqBody.event || "COMMENT" };
+          if ((reqBody.body || "").trim()) evPayload.body = reqBody.body.trim();
+          createdRes = await _ghRequest(`${base}/pulls/${number}/reviews/${pend.id}/events`, { method: "POST", body: evPayload });
+        } else {
+          const bodyObj = { event: reqBody.event || "COMMENT", body: reqBody.body || "" };
+          createdRes = await _ghRequest(`${base}/pulls/${number}/reviews`, { method: "POST", body: bodyObj });
+        }
       } else if (action === "state") {
         await _ghRequest(`${base}/pulls/${number}`, { method: "PATCH", body: { state: reqBody.state } });
       } else if (action === "merge") {
         await _ghRequest(`${base}/pulls/${number}/merge`, { method: "PUT", body: { merge_method: reqBody.merge_method || "merge", ...(reqBody.commit_title ? { commit_title: reqBody.commit_title } : {}) } });
       } else if (action === "resolve_thread") {
         const mutName = reqBody.resolve ? "resolveReviewThread" : "unresolveReviewThread";
-        await _ghGraphQl(`mutation($id:ID!){ ${mutName}(input:{threadId:$id}){ thread{ isResolved } } }`, { id: reqBody.thread_id });
+        await _ghGraphQl(`mutation($id:ID!){ ${mutName}(input:{threadId:$id}){ thread{ isResolved } } }`, { id: reqBody.thread_id }, { throwOnError: true });
       }
       const updatedRaw = await _fetchOrGetRawPrBundle(owner, repo, number, true);
-      return { pr: _buildPrDetailFromRaw(updatedRaw, reqBody), merged: updatedRaw.prObj.merged };
+      return { created: createdRes, pr: _buildPrDetailFromRaw(updatedRaw, reqBody), merged: updatedRaw.prObj.merged };
     }
 
     throw new Error(`Unsupported static PR endpoint: ${path}`);
@@ -1087,8 +1220,18 @@
             badge.className = "pill pill-green";
             badge.textContent = `@${meta.auth_user.login}`;
             badge.title = `Authenticated as @${meta.auth_user.login}`;
+          } else {
+            badge.className = "pill pill-red";
+            badge.textContent = "Token invalid";
+            badge.title = "GitHub token verification failed";
+            if (typeof showError === "function") showError("Saved GitHub token could not be verified. Click '🔑 Token' to update or clear it.");
           }
-        } catch (_) {}
+        } catch (err) {
+          badge.className = "pill pill-red";
+          badge.textContent = "Token error";
+          badge.title = err?.message || "GitHub token check failed";
+          if (typeof showError === "function") showError(`GitHub token check failed: ${err?.message || err}`);
+        }
       } else {
         badge.className = "pill pill-amber";
         badge.textContent = "Read-only";
@@ -1123,7 +1266,9 @@
       try {
         await openStaticPrRef(savedStaticRef);
         return { handledInitialLoad: true };
-      } catch (_) {}
+      } catch (err) {
+        if (typeof showError === "function") showError(`Failed to restore previous PR (${savedStaticRef}): ${err?.message || err}`);
+      }
     }
     if (typeof allPrs !== "undefined") allPrs = staticRecentPrs.slice();
     if (typeof populateRepoSelect === "function") populateRepoSelect([], "");

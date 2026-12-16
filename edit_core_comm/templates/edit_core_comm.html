@@ -1318,12 +1318,21 @@ async function saveOneBlock(blockId) {
   const body = ta ? ta.value : dirtyDrafts[blockId];
   if (body === undefined) return;
   setStatus("Saving...", "pill-blue");
-  const resp = await fetch("/api/save_block", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ block_id: blockId, body, sync_prefills: true }),
-  });
-  const data = await resp.json().catch(() => ({}));
+  let resp;
+  let data = {};
+  try {
+    resp = await fetch("/api/save_block", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ block_id: blockId, body, sync_prefills: true }),
+    });
+    data = await resp.json().catch(() => ({}));
+  } catch (err) {
+    const msg = `Save failed: ${err?.message || err}`;
+    setStatus(msg, "pill-red");
+    alert(msg);
+    return;
+  }
   if (!resp.ok) {
     setStatus(data.detail || "Save failed", "pill-red");
     alert(data.detail || "Save failed");
@@ -1363,12 +1372,21 @@ async function saveBatchIds(blockIds) {
     return;
   }
   setStatus(`Saving ${edits.length} block(s)...`, "pill-blue");
-  const resp = await fetch("/api/save_blocks", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ edits, sync_prefills: true }),
-  });
-  const data = await resp.json().catch(() => ({}));
+  let resp;
+  let data = {};
+  try {
+    resp = await fetch("/api/save_blocks", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ edits, sync_prefills: true }),
+    });
+    data = await resp.json().catch(() => ({}));
+  } catch (err) {
+    const msg = `Batch save failed: ${err?.message || err}`;
+    setStatus(msg, "pill-red");
+    alert(msg);
+    return;
+  }
   if (!resp.ok) {
     setStatus(data.detail || "Batch save failed", "pill-red");
     alert(data.detail || "Batch save failed");
@@ -1429,11 +1447,23 @@ function changePage(delta) {
 }
 
 async function browseTarget() {
-  const resp = await fetch("/api/browse", { method: "POST" });
-  const data = await resp.json();
-  if (data.target_path) {
-    document.getElementById("targetInput").value = data.target_path;
-    await loadTarget();
+  try {
+    const resp = await fetch("/api/browse", { method: "POST" });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      const msg = data.detail || `Browse failed (HTTP ${resp.status})`;
+      setStatus(msg, "pill-red");
+      alert(msg);
+      return;
+    }
+    if (data.target_path) {
+      document.getElementById("targetInput").value = data.target_path;
+      await loadTarget();
+    }
+  } catch (err) {
+    const msg = `Browse failed: ${err?.message || err}`;
+    setStatus(msg, "pill-red");
+    alert(msg);
   }
 }
 
@@ -1454,14 +1484,23 @@ async function loadTarget() {
   } catch (_) {}
   selectedComms = savedSel;
   setStatus("Scanning...", "pill-blue");
-  const resp = await fetch("/api/load", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ target_path: tp, selected_commentaries: savedSel }),
-  });
+  let resp;
+  try {
+    resp = await fetch("/api/load", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ target_path: tp, selected_commentaries: savedSel }),
+    });
+  } catch (err) {
+    const msg = `Load failed: ${err?.message || err}`;
+    setStatus(msg, "pill-red");
+    alert(msg);
+    return;
+  }
   if (!resp.ok) {
     const err = await resp.json().catch(() => ({}));
     setStatus(err.detail || "Load failed", "pill-red");
+    alert(err.detail || "Load failed");
     return;
   }
   const loadData = await resp.json().catch(() => ({}));
@@ -1480,16 +1519,44 @@ async function loadTarget() {
 async function rescanTarget() {
   if (Object.keys(dirtyDrafts).length && !confirm("Discard unsaved edits and rescan from disk?")) return;
   dirtyDrafts = {};
-  await fetch("/api/rescan", { method: "POST" });
-  await fetchWorkspace(currentPage);
+  setStatus("Rescanning...", "pill-blue");
+  try {
+    const resp = await fetch("/api/rescan", { method: "POST" });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      const msg = data.detail || `Rescan failed (HTTP ${resp.status})`;
+      setStatus(msg, "pill-red");
+      alert(msg);
+      return;
+    }
+    await fetchWorkspace(currentPage);
+  } catch (err) {
+    const msg = `Rescan failed: ${err?.message || err}`;
+    setStatus(msg, "pill-red");
+    alert(msg);
+  }
 }
 
 async function refreshGit() {
-  const resp = await fetch("/api/refresh_git", { method: "POST" });
-  const data = await resp.json();
-  if (workspaceData && data.affected_files) {
-    workspaceData.affected_files = data.affected_files;
-    renderAffectedSidebar();
+  setStatus("Refreshing git status...", "pill-blue");
+  try {
+    const resp = await fetch("/api/refresh_git", { method: "POST" });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      const msg = data.detail || `Git refresh failed (HTTP ${resp.status})`;
+      setStatus(msg, "pill-red");
+      alert(msg);
+      return;
+    }
+    if (workspaceData && data.affected_files) {
+      workspaceData.affected_files = data.affected_files;
+      renderAffectedSidebar();
+    }
+    setStatus("Git status refreshed", "pill-green");
+  } catch (err) {
+    const msg = `Git refresh failed: ${err?.message || err}`;
+    setStatus(msg, "pill-red");
+    alert(msg);
   }
 }
 
@@ -1517,14 +1584,24 @@ async function hyphenateBlock(blockId) {
   const curBody = ta ? ta.value : (dirtyDrafts[blockId] ?? findBlockModel(blockId)?.body ?? "");
   if (!blockId) return;
   setStatus("Hyphenating...", "pill-blue");
-  const resp = await fetch("/api/hyphenate_block", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ block_id: blockId, body: curBody, clause_newlines: false }),
-  });
-  const data = await resp.json().catch(() => ({}));
+  let resp;
+  let data = {};
+  try {
+    resp = await fetch("/api/hyphenate_block", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ block_id: blockId, body: curBody, clause_newlines: false }),
+    });
+    data = await resp.json().catch(() => ({}));
+  } catch (err) {
+    const msg = `Hyphenate failed: ${err?.message || err}`;
+    setStatus(msg, "pill-red");
+    alert(msg);
+    return;
+  }
   if (!resp.ok) {
     setStatus(data.detail || "Hyphenate failed", "pill-red");
+    alert(data.detail || "Hyphenate failed");
     return;
   }
   if (!data.changed) {

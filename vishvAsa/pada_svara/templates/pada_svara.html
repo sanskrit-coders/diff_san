@@ -1065,6 +1065,11 @@ async function _withRecordingStatus(fn) {
   setStatus("⏳ Recording...");
   try {
     return await fn();
+  } catch (err) {
+    const msg = err?.message || String(err);
+    setStatus(`Error: ${msg}`);
+    if (typeof alert === "function") alert(msg);
+    return null;
   } finally {
     _recordingInFlight = Math.max(0, _recordingInFlight - 1);
     if (_recordingInFlight === 0) {
@@ -1251,50 +1256,83 @@ async function init() {
     commitPaneCollapsed = localStorage.getItem(PADA_SVARA_COMMIT_COLLAPSED_KEY) === "true";
     applyCommitPaneCollapsedUi();
   } catch (_) {}
-  const resp = await fetch("/api/presets");
-  const data = await resp.json();
-  document.getElementById("nInput").value = data.default_n ?? 3;
-  const presets = Array.isArray(data.presets) ? data.presets : [];
-  dirPresetsList = presets;
-  loadedScanVersion = Number(data.scan_version || 0);
-  const dirInp = document.getElementById("dirInput");
-  if (data.current_dir) {
-    if (dirInp) dirInp.value = data.current_dir;
-    await loadItems(1);
-  } else if (presets.length && dirInp) {
-    dirInp.value = presets[0];
+  try {
+    const resp = await fetch("/api/presets");
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      throw new Error(data.detail || `Failed to load presets (HTTP ${resp.status})`);
+    }
+    document.getElementById("nInput").value = data.default_n ?? 3;
+    const presets = Array.isArray(data.presets) ? data.presets : [];
+    dirPresetsList = presets;
+    loadedScanVersion = Number(data.scan_version || 0);
+    const dirInp = document.getElementById("dirInput");
+    if (data.current_dir) {
+      if (dirInp) dirInp.value = data.current_dir;
+      await loadItems(1);
+    } else if (presets.length && dirInp) {
+      dirInp.value = presets[0];
+    }
+  } catch (err) {
+    const msg = err?.message || String(err);
+    setStatus(`Init error: ${msg}`);
+    if (typeof alert === "function") alert(`Failed to initialize pada-svara UI: ${msg}`);
   }
   if (typeof EventSource === "function" && !scanEventSource) {
-    scanEventSource = new EventSource("/api/events");
-    scanEventSource.onmessage = async (ev) => {
-      try {
-        const msg = JSON.parse(ev.data || "{}");
-        const nextVer = Number(msg.version || 0);
-        if (!nextVer || nextVer === loadedScanVersion) return;
-        loadedScanVersion = nextVer;
-        const pResp = await fetch("/api/presets");
-        if (!pResp.ok) return;
-        const pData = await pResp.json();
-        const inp = document.getElementById("dirInput");
-        if (pData.current_dir && inp) {
-          inp.value = pData.current_dir;
-          selectedFile = "";
-          collapsedCards = {};
-          undoStack = [];
-          updateUndoButton();
-          await loadItems(1);
+    try {
+      scanEventSource = new EventSource("/api/events");
+      scanEventSource.onmessage = async (ev) => {
+        try {
+          const msg = JSON.parse(ev.data || "{}");
+          const nextVer = Number(msg.version || 0);
+          if (!nextVer || nextVer === loadedScanVersion) return;
+          loadedScanVersion = nextVer;
+          const pResp = await fetch("/api/presets");
+          if (!pResp.ok) {
+            setStatus(`Server refresh failed (HTTP ${pResp.status})`);
+            return;
+          }
+          const pData = await pResp.json();
+          const inp = document.getElementById("dirInput");
+          if (pData.current_dir && inp) {
+            inp.value = pData.current_dir;
+            selectedFile = "";
+            collapsedCards = {};
+            undoStack = [];
+            updateUndoButton();
+            await loadItems(1);
+          }
+        } catch (err) {
+          setStatus(`Live update error: ${err?.message || err}`);
         }
-      } catch (_) {}
-    };
+      };
+      scanEventSource.onerror = () => {
+        setStatus("Live server connection lost — reload if server restarted.");
+      };
+    } catch (err) {
+      setStatus(`Live event stream failed: ${err?.message || err}`);
+    }
   }
 }
 
 async function browseDir() {
-  const resp = await fetch("/api/browse", { method: "POST" });
-  const data = await resp.json();
-  if (data.dir_path) {
-    document.getElementById("dirInput").value = data.dir_path;
-    await scanDirectory();
+  try {
+    const resp = await fetch("/api/browse", { method: "POST" });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      const msg = data.detail || `Browse failed (HTTP ${resp.status})`;
+      setStatus(msg);
+      if (typeof alert === "function") alert(msg);
+      return;
+    }
+    if (data.dir_path) {
+      document.getElementById("dirInput").value = data.dir_path;
+      await scanDirectory();
+    }
+  } catch (err) {
+    const msg = `Browse failed: ${err?.message || err}`;
+    setStatus(msg);
+    if (typeof alert === "function") alert(msg);
   }
 }
 
@@ -1306,9 +1344,11 @@ async function _runScan(dirPath, { preserveView = false } = {}) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ dir_path: dirPath }),
     });
-    const data = await resp.json();
+    const data = await resp.json().catch(() => ({}));
     if (!resp.ok) {
-      alert(data.detail || "Scan failed");
+      const msg = data.detail || `Scan failed (HTTP ${resp.status})`;
+      setStatus(msg);
+      alert(msg);
       return;
     }
     if (data.scan_version) loadedScanVersion = Number(data.scan_version);
@@ -1321,6 +1361,10 @@ async function _runScan(dirPath, { preserveView = false } = {}) {
     currentDir = data.dir_path;
     await loadItems(preserveView ? currentPage : 1);
     if (preserveView) flashStatus("Refreshed");
+  } catch (err) {
+    const msg = `Scan failed: ${err?.message || err}`;
+    setStatus(msg);
+    alert(msg);
   } finally {
     const sp = typeof document !== "undefined" ? document.getElementById("scanSpinner") : null;
     if (sp && sp.textContent === "⏳ Scanning...") setStatus("");
@@ -1384,21 +1428,33 @@ async function loadItems(page) {
     kind_filter: document.getElementById("kindFilter").value,
     search: document.getElementById("searchInput").value,
   });
-  const resp = await fetch(`/api/items?${params.toString()}`);
-  const data = await resp.json();
-  latestSummary = data.summary;
-  currentItems = data.items || [];
-  draftDecisions = {};
-  for (const it of currentItems) {
-    draftDecisions[it.item_id] = it.decision || "pending";
+  try {
+    const resp = await fetch(`/api/items?${params.toString()}`);
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      const msg = data.detail || `Failed to load items (HTTP ${resp.status})`;
+      setStatus(msg);
+      if (typeof alert === "function") alert(msg);
+      return;
+    }
+    latestSummary = data.summary;
+    currentItems = data.items || [];
+    draftDecisions = {};
+    for (const it of currentItems) {
+      draftDecisions[it.item_id] = it.decision || "pending";
+    }
+    currentPage = data.page || 1;
+    totalPages = data.total_pages || 1;
+    lastFilteredTotal = data.filtered_total || 0;
+    lastPageSize = data.page_size || 25;
+    focusedIdx = currentItems.length ? 0 : -1;
+    renderSummary(data.summary);
+    renderCards(data);
+  } catch (err) {
+    const msg = `Failed to load items: ${err?.message || err}`;
+    setStatus(msg);
+    if (typeof alert === "function") alert(msg);
   }
-  currentPage = data.page || 1;
-  totalPages = data.total_pages || 1;
-  lastFilteredTotal = data.filtered_total || 0;
-  lastPageSize = data.page_size || 25;
-  focusedIdx = currentItems.length ? 0 : -1;
-  renderSummary(data.summary);
-  renderCards(data);
 }
 
 let collapsedPadaSvaraTreeDirs = {};
@@ -2276,7 +2332,8 @@ async function refreshSamePageSiblings(submittedIdx, updatedItem) {
     search: document.getElementById("searchInput").value,
   });
   const resp = await fetch(`/api/items?${params.toString()}`);
-  const fresh = await resp.json();
+  const fresh = await resp.json().catch(() => ({}));
+  if (!resp.ok) throw new Error(fresh.detail || `Failed to refresh sibling items (HTTP ${resp.status})`);
   currentItems = fresh.items || [];
   for (const it of currentItems) {
     if (!(it.item_id in draftDecisions)) draftDecisions[it.item_id] = it.decision || "pending";
@@ -2551,27 +2608,46 @@ async function clearCommitSelection() {
 }
 
 async function viewDiff(fp) {
-  const resp = await fetch(`/api/diff?file_path=${encodeURIComponent(fp)}`);
-  const data = await resp.json();
-  document.getElementById("diffTitle").textContent = fp;
-  document.getElementById("diffBody").textContent = data.diff || "";
-  document.getElementById("diffDialog").showModal();
+  try {
+    const resp = await fetch(`/api/diff?file_path=${encodeURIComponent(fp)}`);
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      const msg = data.detail || `Failed to load diff (HTTP ${resp.status})`;
+      setStatus(msg);
+      return alert(msg);
+    }
+    document.getElementById("diffTitle").textContent = fp;
+    document.getElementById("diffBody").textContent = data.diff || "";
+    document.getElementById("diffDialog").showModal();
+  } catch (err) {
+    const msg = `Failed to load diff: ${err?.message || err}`;
+    setStatus(msg);
+    alert(msg);
+  }
 }
 
 async function openInGoldenDict(word, itemId) {
-  const resp = await fetch("/api/open_in_goldendict", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ word }),
-  });
-  const data = await resp.json().catch(() => ({}));
-  if (!resp.ok) {
-    return alert(data.detail || `Failed to open GoldenDict for: ${word}`);
+  try {
+    const resp = await fetch("/api/open_in_goldendict", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ word }),
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      const msg = data.detail || `Failed to open GoldenDict for: ${word}`;
+      setStatus(msg);
+      return alert(msg);
+    }
+    const msg = `Looked up ${data.word || word} in GoldenDict`;
+    const cardSt = itemId ? document.getElementById(`saveStatus_${itemId}`) : null;
+    if (cardSt) cardSt.textContent = msg;
+    flashStatus(msg);
+  } catch (err) {
+    const msg = `GoldenDict lookup failed: ${err?.message || err}`;
+    setStatus(msg);
+    alert(msg);
   }
-  const msg = `Looked up ${data.word || word} in GoldenDict`;
-  const cardSt = itemId ? document.getElementById(`saveStatus_${itemId}`) : null;
-  if (cardSt) cardSt.textContent = msg;
-  flashStatus(msg);
 }
 
 const EDITOR_TARGETS = {
@@ -2587,23 +2663,31 @@ async function openInEditor(editor, filePath, needleOrLine, itemId) {
   } else if (typeof needleOrLine === "string" && needleOrLine.trim()) {
     payload.needle = needleOrLine;
   }
-  const resp = await fetch(cfg.endpoint, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-  });
-  const data = await resp.json().catch(() => ({}));
-  if (!resp.ok) {
-    return alert(data.detail || `Failed to open in ${cfg.label}: ${filePath}`);
+  try {
+    const resp = await fetch(cfg.endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      const msg = data.detail || `Failed to open in ${cfg.label}: ${filePath}`;
+      setStatus(msg);
+      return alert(msg);
+    }
+    const baseName = filePath.split("/").pop() || filePath;
+    const loc = data.line ? `${baseName}:${data.line}` : baseName;
+    const msg = `Opened ${loc} in ${cfg.label}`;
+    const cardSt = itemId ? document.getElementById(`saveStatus_${itemId}`) : null;
+    if (cardSt) {
+      cardSt.textContent = msg;
+    }
+    flashStatus(msg);
+  } catch (err) {
+    const msg = `Failed to open in ${cfg.label}: ${err?.message || err}`;
+    setStatus(msg);
+    alert(msg);
   }
-  const baseName = filePath.split("/").pop() || filePath;
-  const loc = data.line ? `${baseName}:${data.line}` : baseName;
-  const msg = `Opened ${loc} in ${cfg.label}`;
-  const cardSt = itemId ? document.getElementById(`saveStatus_${itemId}`) : null;
-  if (cardSt) {
-    cardSt.textContent = msg;
-  }
-  flashStatus(msg);
 }
 
 function openInIdea(filePath, needleOrLine, itemId) {
@@ -2633,9 +2717,11 @@ async function commitMarked(pushAfter = false) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ file_paths: toCommit, commit_message: msg, push: !!pushAfter }),
     });
-    const data = await resp.json();
+    const data = await resp.json().catch(() => ({}));
     if (!resp.ok) {
-      alert(data.detail || (pushAfter ? "Commit & push failed" : "Commit failed"));
+      const errMsg = data.detail || (pushAfter ? "Commit & push failed" : "Commit failed");
+      setStatus(errMsg);
+      alert(errMsg);
       return;
     }
     const resEl = document.getElementById("commitResult");
@@ -2655,6 +2741,10 @@ async function commitMarked(pushAfter = false) {
     } else {
       flashStatus(pushAfter ? "Committed & pushed" : "Committed");
     }
+  } catch (err) {
+    const errMsg = `${pushAfter ? "Commit & push failed" : "Commit failed"}: ${err?.message || err}`;
+    setStatus(errMsg);
+    alert(errMsg);
   } finally {
     if (cBtn) cBtn.disabled = false;
     if (cpBtn) cpBtn.disabled = false;

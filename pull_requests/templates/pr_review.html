@@ -878,9 +878,16 @@ async function init() {
               setStatus("Server updated — click Reload when ready", 8000);
             }
           }
-        } catch (_) {}
+        } catch (err) {
+          showError(`Server event parse error: ${err?.message || err}`);
+        }
       };
-    } catch (_) {}
+      es.onerror = () => {
+        setStatus("Live server connection lost — reload if server restarted.", 6000);
+      };
+    } catch (err) {
+      showError(`Live server event stream failed: ${err?.message || err}`);
+    }
   }
 }
 
@@ -1130,11 +1137,11 @@ function getPrSummaryPendingCount(p) {
     && activePrData.summary.owner === p.owner
     && activePrData.summary.repo === p.repo
     && activePrData.summary.number === p.number
-    && (Array.isArray(activePrData.pending_drafts) || Array.isArray(activePrData.review_threads))
+    && Array.isArray(activePrData.review_threads)
   ) {
-    return (activePrData.pending_drafts || []).length + countGithubPendingComments(activePrData.review_threads);
+    return countGithubPendingComments(activePrData.review_threads);
   }
-  return Number(p.pending_draft_count || 0) || 0;
+  return Number(p.pending_draft_count ?? p.github_pending_comment_count ?? 0) || 0;
 }
 
 function renderPrSidebar() {
@@ -1816,15 +1823,14 @@ function renderActivePr() {
   if (s && Array.isArray(activePrData.review_threads)) {
     s.unresolved_comment_count = unresolvedCommentsCount;
     s.github_pending_comment_count = countGithubPendingComments(activePrData.review_threads);
-    s.pending_draft_count = (activePrData.pending_drafts || []).length + s.github_pending_comment_count;
+    s.pending_draft_count = s.github_pending_comment_count;
     syncPrSummaryListAfterUpdate(activePrData, { skipRemoval: true, rerenderSidebar: true });
   }
   const prStateLower = String(s.state || "open").toLowerCase();
   const ms = mergeStatusInfo(activePrData, activePrData);
-  const drafts = activePrData.pending_drafts || [];
   const ghPendingItems = getGithubPendingComments(threads);
-  const totalPendingCount = drafts.length + ghPendingItems.length;
-  renderHeaderPrActions(activePrData, ms, drafts, totalPendingCount);
+  const totalPendingCount = ghPendingItems.length;
+  renderHeaderPrActions(activePrData, ms, null, totalPendingCount);
 
   const convItemsHtml = [
     ...issueComments.map(c => `<div class="thread-comment" data-comment-kind="issue_comment" data-comment-id="${esc(String(c.id ?? ""))}">
@@ -1846,22 +1852,9 @@ function renderActivePr() {
   const draftsHtml = totalPendingCount
     ? `<div style="display:flex; flex-direction:column; gap:5px;">
         <div class="row" style="justify-content:space-between; gap:8px;">
-          <span style="font-size:16px; font-weight:600; color:var(--amber);">Pending Review Comments (${totalPendingCount}${drafts.length ? ` · ${drafts.length} local until Submit Review` : ""}):</span>
+          <span style="font-size:16px; font-weight:600; color:var(--amber);">Pending Review Comments (${totalPendingCount}):</span>
           <button id="submitPendingReviewTopBtn" class="small primary submit-pending-review-btn" onclick="submitPendingReview()">Submit Pending Review (${totalPendingCount})</button>
         </div>
-        ${drafts.map((d, di) => `<div class="draft-chip" data-draft-id="${esc(String(d.draft_id || di))}" onclick="if(!event.target.closest('button,a,input,textarea,select')) selectActivePrCommentEl(this)">
-          <div style="min-width:0; flex:1;">
-            <div class="row" style="gap:6px;">
-              <span class="pill pill-amber pending-badge" style="padding:0 6px;">Pending (local)</span>
-              <span class="mono" style="font-size:15px; color:var(--blue);">${esc(d.path)} : L${d.start_line ? d.start_line + '-' : ''}${d.line} (${esc(d.side)})</span>
-            </div>
-            ${renderEditableCommentBody("draft", d.draft_id || di, d.body, "summary")}
-          </div>
-          <div class="row" style="gap:4px;">
-            ${renderCommentEditBtn("draft", d.draft_id || di, "summary")}
-            <button class="small" onclick="deleteDraftById(${esc(JSON.stringify(d.draft_id || ''))}, ${di})">Remove</button>
-          </div>
-        </div>`).join("")}
         ${ghPendingItems.map(({ thread: t, comment: c }) => `<div class="draft-chip github-pending-chip" data-comment-id="${esc(String(c.id ?? ''))}" data-thread-id="${esc(String(t.id ?? ''))}" onclick="if(!event.target.closest('button,a,input,textarea,select')) jumpToThreadById(${esc(JSON.stringify(String(t.id ?? '')))})">
           <div style="min-width:0; flex:1;">
             <div class="row" style="gap:6px;">
@@ -2260,45 +2253,17 @@ function renderComposerHtml(c) {
     <textarea id="compBody" class="review-textarea" placeholder="Write review comment (Ctrl+Enter posts immediately, Shift+Enter for newline)..." oninput="openComposer.body=this.value">${esc(c.body || '')}</textarea>
     <div class="row">
       <button class="primary js-submit-btn" onclick="postInlineComposer()">Post Comment Now</button>
-      <button class="js-submit-btn" title="Queue locally (persisted across restarts; sent to GitHub on Submit Review)" onclick="queueInlineDraft()">Add to Pending Review</button>
+      <button class="js-submit-btn" title="Save as a pending review comment on GitHub (submitted when you click Submit Review)" onclick="queueInlineDraft()">Add to Pending Review</button>
       <button class="small" onclick="closeInlineComposer()">Cancel</button>
     </div>
   </div>`;
 }
 
-function renderDraftThreadHtml(item) {
-  const d = item?.thread || item;
-  const totalDrafts = (activePrData?.pending_drafts || []).length;
-  const locText = `${esc((d.side || "RIGHT").toUpperCase())} L${d.start_line ? `${d.start_line}-` : ""}${d.line ?? "?"}`;
-  const draftId = String(d.draft_id || "");
-  return `<div class="thread-box pending-draft" data-draft-id="${esc(draftId)}" onclick="if(!event.target.closest('button,a,input,textarea,select')) selectActivePrCommentEl(this)">
-    <div class="row" style="justify-content:space-between; gap:8px;">
-      <div class="row" style="gap:6px;">
-        <span class="pill pill-amber pending-badge" style="padding:0 7px;">Pending</span>
-        <span class="mono" style="font-size:15px; color:var(--muted);">${locText}</span>
-        ${item?.matchNote ? `<span class="pill" style="padding:0 5px;">${esc(item.matchNote)}</span>` : ""}
-      </div>
-      <div class="row" style="gap:6px;">
-        <button class="small primary submit-pending-review-btn" onclick="submitPendingReview()">Submit Pending Review (${totalDrafts})</button>
-        ${renderCommentEditBtn("draft", draftId, "inline")}
-        <button class="small" onclick="deleteDraftById(${esc(JSON.stringify(draftId))})">Remove</button>
-      </div>
-    </div>
-    ${renderEditableCommentBody("draft", draftId, d.body, "inline")}
-  </div>`;
-}
-
-function collectRowExtrasHtml(f, r, pos, anchoredByPos, seenExtras, colspan, anchoredDraftsByPos = null) {
+function collectRowExtrasHtml(f, r, pos, anchoredByPos, seenExtras, colspan) {
   const rowThreads = [];
   if (!seenExtras.has(pos) && anchoredByPos[pos]?.length) {
     seenExtras.add(pos);
     rowThreads.push(...anchoredByPos[pos]);
-  }
-  const rowDrafts = [];
-  const draftSeenKey = `D:${pos}`;
-  if (anchoredDraftsByPos && !seenExtras.has(draftSeenKey) && anchoredDraftsByPos[pos]?.length) {
-    seenExtras.add(draftSeenKey);
-    rowDrafts.push(...anchoredDraftsByPos[pos]);
   }
   let compMatch = false;
   if (openComposer && openComposer.filename === f.filename) {
@@ -2311,10 +2276,9 @@ function collectRowExtrasHtml(f, r, pos, anchoredByPos, seenExtras, colspan, anc
       compMatch = true;
     }
   }
-  if (!rowThreads.length && !rowDrafts.length && !compMatch) return "";
+  if (!rowThreads.length && !compMatch) return "";
   return `<tr class="thread-row"><td colspan="${colspan}">
       ${rowThreads.map(renderThreadHtml).join("")}
-      ${rowDrafts.map(renderDraftThreadHtml).join("")}
       ${compMatch ? renderComposerHtml(openComposer) : ""}
     </td></tr>`;
 }
@@ -2536,20 +2500,16 @@ function getNavigablePrComments() {
     ? document.getElementById("prContainer")
     : null;
   if (!root || typeof root.querySelectorAll !== "function") return out;
-  const visibleInlineDraftIds = new Set();
-  for (const dEl of root.querySelectorAll(".pending-draft[data-draft-id]")) {
-    if (!dEl) continue;
-    if (typeof dEl.closest === "function" && dEl.closest(".file-card.collapsed .file-card-body")) continue;
-    const did = dEl.dataset?.draftId ?? (typeof dEl.getAttribute === "function" ? dEl.getAttribute("data-draft-id") : "");
-    if (did) visibleInlineDraftIds.add(String(did));
-  }
   for (const el of root.querySelectorAll(".thread-box, .thread-comment, .draft-chip")) {
     if (!el) continue;
     const isThreadBox = Boolean(el.classList && el.classList.contains("thread-box"));
     const isDraftChip = Boolean(el.classList && el.classList.contains("draft-chip"));
     if (isDraftChip) {
-      const did = el.dataset?.draftId ?? (typeof el.getAttribute === "function" ? el.getAttribute("data-draft-id") : "");
-      if (did && visibleInlineDraftIds.has(String(did))) continue;
+      const tid = el.dataset?.threadId ?? (typeof el.getAttribute === "function" ? el.getAttribute("data-thread-id") : "");
+      if (tid && root.querySelector(`.thread-box[data-thread-id="${(typeof CSS !== "undefined" && CSS && typeof CSS.escape === "function") ? CSS.escape(String(tid)) : String(tid)}"]`)) {
+        const box = root.querySelector(`.thread-box[data-thread-id="${(typeof CSS !== "undefined" && CSS && typeof CSS.escape === "function") ? CSS.escape(String(tid)) : String(tid)}"]`);
+        if (box && !(typeof box.closest === "function" && box.closest(".file-card.collapsed .file-card-body"))) continue;
+      }
     }
     if (!isThreadBox && !isDraftChip && typeof el.closest === "function" && el.closest(".thread-box")) {
       continue;
@@ -2779,12 +2739,12 @@ function _registerVisibleRowMeta(fi, f, r, pos) {
   return { rowKey, domId, selCls: selectedDiffRowKey === rowKey ? " diff-row-selected" : "" };
 }
 
-function renderSinglePaneRowHtml(fi, f, r, pos, anchoredByPos, seenExtras, anchoredDraftsByPos = null) {
+function renderSinglePaneRowHtml(fi, f, r, pos, anchoredByPos, seenExtras) {
   const { rowKey, domId, selCls } = _registerVisibleRowMeta(fi, f, r, pos);
   const rowCls = `diff-row single-row-${esc(r.kind || 'modify')}${selCls}`;
   const { lhsNum, rhsNum, leftLnClick, rightLnClick } = rowControlsForLine(fi, r);
   const contentHtml = renderDiffSegments(r.segments);
-  const extraRows = collectRowExtrasHtml(f, r, pos, anchoredByPos, seenExtras, 3, anchoredDraftsByPos);
+  const extraRows = collectRowExtrasHtml(f, r, pos, anchoredByPos, seenExtras, 3);
   const rowClick = `onclick="handleDiffRowCtrlClick(event, ${fi}, ${r.left_num ?? 'null'}, ${r.right_num ?? 'null'}, ${Boolean(r.in_diff_hunk)}, ${esc(JSON.stringify(rowKey))})"`;
   return `<tr id="${esc(domId)}" class="${rowCls}" ${rowClick}>
     <td class="ln ln-left ${leftLnClick}>${lhsNum}</td>
@@ -2793,7 +2753,7 @@ function renderSinglePaneRowHtml(fi, f, r, pos, anchoredByPos, seenExtras, ancho
   </tr>${extraRows}`;
 }
 
-function renderDiffRowHtml(fi, f, r, pos, anchoredByPos, seenExtras, anchoredDraftsByPos = null) {
+function renderDiffRowHtml(fi, f, r, pos, anchoredByPos, seenExtras) {
   const { rowKey, domId, selCls } = _registerVisibleRowMeta(fi, f, r, pos);
   const rowCls = `diff-row diff-row-${esc(r.kind || 'modify')}${selCls}`;
   const { lhsNum, rhsNum, leftLnClick, rightLnClick } = rowControlsForLine(fi, r);
@@ -2801,7 +2761,7 @@ function renderDiffRowHtml(fi, f, r, pos, anchoredByPos, seenExtras, anchoredDra
   const rhsHtml = r.right_text == null ? "" : renderDiffSegments(r.rhs_segments, null, { leftText: r.left_text, rightText: r.right_text, otherSegments: r.lhs_segments });
   const lhsCellCls = r.left_text == null ? "code-cell lhs-cell diff-empty" : "code-cell lhs-cell";
   const rhsCellCls = r.right_text == null ? "code-cell rhs-cell diff-empty" : "code-cell rhs-cell";
-  const extraRows = collectRowExtrasHtml(f, r, pos, anchoredByPos, seenExtras, 4, anchoredDraftsByPos);
+  const extraRows = collectRowExtrasHtml(f, r, pos, anchoredByPos, seenExtras, 4);
   const rowClick = `onclick="handleDiffRowCtrlClick(event, ${fi}, ${r.left_num ?? 'null'}, ${r.right_num ?? 'null'}, ${Boolean(r.in_diff_hunk)}, ${esc(JSON.stringify(rowKey))})"`;
   return `<tr id="${esc(domId)}" class="${rowCls}" ${rowClick}>
     <td class="ln ln-left ${leftLnClick}>${lhsNum}</td>
@@ -2827,9 +2787,8 @@ function _hunkEndNums(h) {
   return { maxL, maxR };
 }
 
-function _isRowPinnedInPrFile(f, r, pos, anchoredByPos, anchoredDraftsByPos = null) {
+function _isRowPinnedInPrFile(f, r, pos, anchoredByPos) {
   if (anchoredByPos[pos]?.length) return true;
-  if (anchoredDraftsByPos && anchoredDraftsByPos[pos]?.length) return true;
   if (openComposer && openComposer.filename === f.filename && (
     (openComposer.side === "LEFT" && r.left_num === openComposer.line) ||
     (openComposer.side === "RIGHT" && r.right_num === openComposer.line)
@@ -2918,7 +2877,6 @@ function renderActivePrFiles() {
   const files = getDisplayedFiles();
   const allPrFiles = activePrData.files || [];
   const allThreads = activePrData.review_threads || [];
-  const allDrafts = activePrData.pending_drafts || [];
   const conflictMap = {};
   for (const c of (activePrData.conflicts || [])) conflictMap[c.filename] = c;
   const singlePane = isSinglePaneMode();
@@ -2958,9 +2916,7 @@ function renderActivePrFiles() {
   renderedDiffRows = [];
   container.innerHTML = visibleFiles.map(({ f, fi }) => {
     const fileThreads = allThreads.filter(t => t.path === f.filename);
-    const fileDrafts = allDrafts.filter(d => d.path === f.filename);
     const { anchoredByPos, unanchored: unanchoredThreads } = anchorFileThreads(fileThreads, f.hunks, singlePane);
-    const { anchoredByPos: anchoredDraftsByPos, unanchored: unanchoredDrafts } = anchorFileThreads(fileDrafts, f.hunks, singlePane);
     const seenExtras = new Set();
 
     const isCollapsed = !!collapsedFiles[f.filename];
@@ -2973,20 +2929,16 @@ function renderActivePrFiles() {
       : "";
 
     let bodyHtml = "";
-    if (unanchoredThreads.length || unanchoredDrafts.length) {
+    if (unanchoredThreads.length) {
       const loadFullHint = (!f.is_binary && !f.is_full_file)
         ? `<button class="small" onclick="event.stopPropagation(); loadFullFile(${fi})">Load Full File to Anchor</button>`
         : "";
-      const outTitle = (unanchoredThreads.length && unanchoredDrafts.length)
-        ? "Threads & Pending Comments Outside Diff Hunks"
-        : (unanchoredDrafts.length ? "Pending Comments Outside Diff Hunks" : "Threads Outside Diff Hunks");
       bodyHtml += `<div class="outdated-box">
         <div class="row" style="justify-content:space-between; margin-bottom:5px;">
-          <span style="font-size:16px; font-weight:600; color:var(--amber);">${outTitle} (${unanchoredThreads.length + unanchoredDrafts.length}):</span>
+          <span style="font-size:16px; font-weight:600; color:var(--amber);">Threads Outside Diff Hunks (${unanchoredThreads.length}):</span>
           ${loadFullHint}
         </div>
         ${unanchoredThreads.map(renderThreadHtml).join("")}
-        ${unanchoredDrafts.map(renderDraftThreadHtml).join("")}
       </div>`;
     }
 
@@ -3024,7 +2976,7 @@ function renderActivePrFiles() {
           mode: collapseMode,
           contextRadius: 0,
           minCollapse: 1,
-          isPinnedFn: (r, ri) => _isRowPinnedInPrFile(f, r, `${hi}:${ri}`, anchoredByPos, anchoredDraftsByPos),
+          isPinnedFn: (r, ri) => _isRowPinnedInPrFile(f, r, `${hi}:${ri}`, anchoredByPos),
         });
         if (changedOnly && !renderItems.some(it => it.type === "row")) continue;
 
@@ -3032,8 +2984,8 @@ function renderActivePrFiles() {
           if (it.type === "gap") return renderGapRowHtml(it, colspan, "expandGapRow");
           const pos = `${hi}:${it.ri}`;
           return useInline
-            ? renderSinglePaneRowHtml(fi, f, it.r, pos, anchoredByPos, seenExtras, anchoredDraftsByPos)
-            : renderDiffRowHtml(fi, f, it.r, pos, anchoredByPos, seenExtras, anchoredDraftsByPos);
+            ? renderSinglePaneRowHtml(fi, f, it.r, pos, anchoredByPos, seenExtras)
+            : renderDiffRowHtml(fi, f, it.r, pos, anchoredByPos, seenExtras);
         }).join("");
 
         const colgroupHtml = useInline
@@ -3193,49 +3145,54 @@ async function queueInlineDraft() {
   if (!activePrKey || !openComposer) return;
   let bodyObj;
   try {
-    bodyObj = _readComposerPayload();
+    bodyObj = { ..._readComposerPayload(), ...getDiffOptions() };
   } catch (e) {
     showError(e.message);
     return;
   }
-  const key = _submissionKey("draft_comment");
+  const key = _submissionKey("pending_comment");
   const sig = _submissionSignature(
-    "draft_comment",
+    "pending_comment",
     bodyObj.body,
     `${bodyObj.path}|${bodyObj.line}|${bodyObj.side}|${bodyObj.start_line ?? ""}`,
   );
   if (!_beginSubmission(key, sig)) return;
   showError("");
+  setStatus("Saving pending review comment to GitHub...");
   let ok = false;
   const targetPrKey = { owner: activePrKey.owner, repo: activePrKey.repo, number: activePrKey.number };
   try {
     const { owner, repo, number } = targetPrKey;
     const data = await apiJson(
-      `/api/pr/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${number}/draft_comment`,
+      `/api/pr/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${number}/pending_comment`,
       { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(bodyObj) },
-      "Failed to add draft comment"
+      "Failed to save pending review comment on GitHub"
     );
-    if (_prKeyEquals(activePrKey, targetPrKey) && activePrData) {
+    if (_prKeyEquals(activePrKey, targetPrKey)) {
       openComposer = null;
-      activePrData.pending_drafts = data.pending_drafts || [];
-      const createdId = data.draft?.draft_id || activePrData.pending_drafts[activePrData.pending_drafts.length - 1]?.draft_id || "";
+      prDetailReqSeq += 1;
+      activePrData = data.pr;
       const pane = typeof document !== "undefined" ? document.getElementById("mainPane") : null;
       const prevTop = pane ? pane.scrollTop : null;
       renderActivePr();
-      const draftEl = (createdId && typeof document !== "undefined" && typeof document.querySelector === "function")
-        ? document.querySelector(`#filesDiffContainer .pending-draft[data-draft-id="${(typeof CSS !== "undefined" && CSS && typeof CSS.escape === "function") ? CSS.escape(createdId) : createdId}"]`)
-        : null;
-      if (draftEl && typeof draftEl.scrollIntoView === "function") {
-        draftEl.scrollIntoView({ block: "center" });
+      const createdCid = data?.created?.databaseId || data?.created?.id || null;
+      let targetEl = null;
+      if (createdCid && typeof document !== "undefined" && typeof document.querySelector === "function") {
+        const cEl = document.querySelector(`#filesDiffContainer .thread-comment[data-comment-id="${(typeof CSS !== "undefined" && CSS && typeof CSS.escape === "function") ? CSS.escape(String(createdCid)) : String(createdCid)}"]`);
+        targetEl = cEl?.closest?.(".thread-box") || cEl;
+      }
+      if (targetEl && typeof targetEl.scrollIntoView === "function") {
+        targetEl.scrollIntoView({ block: "center" });
       } else if (selectedDiffRowKey) {
         const selMeta = renderedDiffRows.find(r => r.rowKey === selectedDiffRowKey);
         const selEl = selMeta ? document.getElementById(selMeta.domId) : null;
         if (selEl && typeof selEl.scrollIntoView === "function") selEl.scrollIntoView({ block: "center" });
         else if (pane && prevTop != null) pane.scrollTop = prevTop;
       }
-      setStatus("Added pending review comment", 2500);
+      setStatus("Saved pending review comment on GitHub", 2500);
     } else {
-      setStatus(`Added pending review comment on ${repo}#${number}`, 3000);
+      if (data?.pr) syncPrSummaryListAfterUpdate(data.pr, { skipRemoval: true, rerenderSidebar: true });
+      setStatus(`Saved pending review comment on ${repo}#${number}`, 3000);
     }
     ok = true;
   } catch (e) {
@@ -3246,41 +3203,7 @@ async function queueInlineDraft() {
   }
 }
 
-async function deleteDraftById(draftId, fallbackIdx = -1) {
-  if (!activePrKey) return;
-  const list = activePrData?.pending_drafts || [];
-  const draft = (draftId ? list.find(d => String(d.draft_id) === String(draftId)) : null) || list[fallbackIdx];
-  if (!draft) return;
-  showError("");
-  const targetPrKey = { owner: activePrKey.owner, repo: activePrKey.repo, number: activePrKey.number };
-  try {
-    const { owner, repo, number } = targetPrKey;
-    const data = await apiJson(
-      `/api/pr/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${number}/draft_comment/${encodeURIComponent(draft.draft_id)}`,
-      { method: "DELETE" },
-      "Failed to remove draft"
-    );
-    if (_prKeyEquals(activePrKey, targetPrKey) && activePrData) {
-      const pane = typeof document !== "undefined" ? document.getElementById("mainPane") : null;
-      const prevTop = pane ? pane.scrollTop : null;
-      activePrData.pending_drafts = data.pending_drafts || [];
-      renderActivePr();
-      if (pane && prevTop != null) pane.scrollTop = prevTop;
-      setStatus("Removed pending review comment", 2000);
-    } else {
-      setStatus(`Removed pending review comment on ${repo}#${number}`, 2500);
-    }
-  } catch (e) {
-    showError(e.message);
-  }
-}
-
-async function deleteDraftIdx(di) {
-  return deleteDraftById("", di);
-}
-
 const _COMMENT_EDIT_ENDPOINTS = {
-  draft: (owner, repo, num, id) => [`/api/pr/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${num}/draft_comment/${encodeURIComponent(id)}`, "PATCH"],
   review_comment: (owner, repo, num, id) => [`/api/pr/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${num}/review_comment/${encodeURIComponent(id)}`, "PATCH"],
   issue_comment: (owner, repo, num, id) => [`/api/pr/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${num}/issue_comment/${encodeURIComponent(id)}`, "PATCH"],
   review_summary: (owner, repo, num, id) => [`/api/pr/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${num}/review_summary/${encodeURIComponent(id)}`, "PUT"],
@@ -3289,10 +3212,6 @@ const _COMMENT_EDIT_ENDPOINTS = {
 function _findCommentBodyByKind(kind, id) {
   if (!activePrData) return null;
   const sid = String(id);
-  if (kind === "draft") {
-    const d = (activePrData.pending_drafts || []).find((x, idx) => String(x.draft_id || idx) === sid);
-    return d ? d.body : null;
-  }
   if (kind === "issue_comment") {
     const c = (activePrData.issue_comments || []).find(x => String(x.id) === sid);
     return c ? c.body : null;
@@ -3426,15 +3345,12 @@ function deleteSelectedPrComment() {
   }
   const box = resolveSelectedPrCommentBox();
   if (!box) {
-    if (_activePrCommentEl && _activePrCommentEl.classList && _activePrCommentEl.classList.contains("draft-chip")) {
-      const did = _activePrCommentEl.dataset?.draftId ?? (typeof _activePrCommentEl.getAttribute === "function" ? _activePrCommentEl.getAttribute("data-draft-id") : "");
-      if (did) return deleteDraftById(did);
+    if (_activePrCommentEl && _activePrCommentEl.classList && _activePrCommentEl.classList.contains("github-pending-chip")) {
+      const cid = _activePrCommentEl.dataset?.commentId ?? (typeof _activePrCommentEl.getAttribute === "function" ? _activePrCommentEl.getAttribute("data-comment-id") : "");
+      if (cid) return deleteCommentByKind("review_comment", String(cid));
     }
     setStatus("No comment selected — use Comments ◀/▶ (Ctrl+D) first.", 2200);
     return false;
-  }
-  if (box.classList && box.classList.contains("pending-draft")) {
-    return deleteDraftById(box.dataset?.draftId || "");
   }
   const tk = _getThreadIdxForBox(box);
   const t = tk >= 0 ? threadRegistry[tk] : null;
@@ -3480,7 +3396,7 @@ async function saveEditComment() {
     if (saveBtn.textContent != null) saveBtn.textContent = "Saving...";
   }
   try {
-    const payload = kind === "draft" ? { body } : { body, ...getDiffOptions() };
+    const payload = { body, ...getDiffOptions() };
     const data = await apiJson(
       url,
       { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) },
@@ -3488,17 +3404,15 @@ async function saveEditComment() {
     );
     if (_prKeyEquals(activePrKey, targetPrKey)) {
       activeCommentEdit = null;
-      if (kind === "draft") {
-        if (activePrData) activePrData.pending_drafts = data.pending_drafts || [];
-      } else if (data.pr) {
+      if (data.pr) {
         prDetailReqSeq += 1;
         activePrData = data.pr;
       }
       _rerenderPrPreservingScroll();
-      setStatus(kind === "draft" ? "Updated pending comment" : "Updated comment", 2500);
+      setStatus("Updated comment", 2500);
     } else {
       if (data?.pr) syncPrSummaryListAfterUpdate(data.pr, { skipRemoval: true, rerenderSidebar: true });
-      setStatus(`${kind === "draft" ? "Updated pending comment" : "Updated comment"} on ${repo}#${number}`, 3000);
+      setStatus(`Updated comment on ${repo}#${number}`, 3000);
     }
   } catch (e) {
     if (_prKeyEquals(activePrKey, targetPrKey)) {
@@ -3567,9 +3481,8 @@ function _finishSubmission(key, signature, succeeded) {
 
 async function submitPendingReview() {
   if (!activePrKey || !activePrData) return;
-  const drafts = activePrData.pending_drafts || [];
   const ghPending = countGithubPendingComments(activePrData.review_threads);
-  if (!drafts.length && !ghPending) {
+  if (!ghPending) {
     setStatus("No pending review comments to submit.", 2500);
     return;
   }
@@ -3695,9 +3608,9 @@ async function submitIssueComment() {
 async function submitFullReview(eventType) {
   if (!activePrKey) return;
   const body = (document.getElementById("prReviewBody")?.value || "").trim();
-  const draftIds = (activePrData?.pending_drafts || []).map(d => d.draft_id || "").join(",");
+  const pendingCount = countGithubPendingComments(activePrData?.review_threads);
   const key = _submissionKey("review");
-  const sig = _submissionSignature("review", body, `${eventType}|${draftIds}`);
+  const sig = _submissionSignature("review", body, `${eventType}|${pendingCount}`);
   if (!_beginSubmission(key, sig)) return;
   showError("");
   setStatus(`Submitting ${eventType} review...`);

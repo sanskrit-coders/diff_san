@@ -1318,7 +1318,9 @@ async function init() {
         renderWorkspace();
         setStatus("Restored previous location", 1800);
         restoredFromSaved = true;
-      } catch (_) {}
+      } catch (err) {
+        showError(`Could not restore previous location: ${err?.message || err}`);
+      }
     } else if (savedLoc.active_id) {
       selectedItemId = savedLoc.active_id;
     }
@@ -1339,9 +1341,16 @@ async function init() {
             loadedSpecVersion = ver;
             fetchDiff();
           }
-        } catch (_) {}
+        } catch (err) {
+          showError(`Server event parse error: ${err?.message || err}`);
+        }
       };
-    } catch (_) {}
+      evSrc.onerror = () => {
+        setStatus("Live server connection lost — reload if server restarted.", 6000);
+      };
+    } catch (err) {
+      showError(`Live server event stream failed: ${err?.message || err}`);
+    }
   }
 }
 

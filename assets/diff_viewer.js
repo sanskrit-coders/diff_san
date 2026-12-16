@@ -1110,7 +1110,10 @@ function toggleWordGraphemeDiffMode(onChangedFn = null) {
       if (!errEl || errEl.style.display === "none" || !errEl.textContent) {
         setStatus(`Diff unit: ${label}`, 2000);
       }
-    }).catch(() => {});
+    }).catch((err) => {
+      showError(err?.message || "Failed to update diff mode");
+      setStatus("");
+    });
   }
   return next;
 }
