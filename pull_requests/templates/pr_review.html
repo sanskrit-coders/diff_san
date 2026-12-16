@@ -1117,19 +1117,6 @@ function countGithubPendingComments(threads) {
   return total;
 }
 
-function getGithubPendingComments(threads) {
-  const out = [];
-  for (const t of (threads || [])) {
-    if (!t) continue;
-    for (const c of (t.comments || [])) {
-      if (c && c.is_pending) {
-        out.push({ thread: t, comment: c });
-      }
-    }
-  }
-  return out;
-}
-
 function getPrSummaryPendingCount(p) {
   if (!p) return 0;
   if (
@@ -1828,8 +1815,7 @@ function renderActivePr() {
   }
   const prStateLower = String(s.state || "open").toLowerCase();
   const ms = mergeStatusInfo(activePrData, activePrData);
-  const ghPendingItems = getGithubPendingComments(threads);
-  const totalPendingCount = ghPendingItems.length;
+  const totalPendingCount = countGithubPendingComments(threads);
   renderHeaderPrActions(activePrData, ms, null, totalPendingCount);
 
   const convItemsHtml = [
@@ -1848,26 +1834,6 @@ function renderActivePr() {
       ${r.id ? renderEditableCommentBody("review_summary", r.id, r.body, "conv") : `<div class="comment-body">${formatCommentBody(r.body)}</div>`}
     </div>`),
   ].join("");
-
-  const draftsHtml = totalPendingCount
-    ? `<div style="display:flex; flex-direction:column; gap:5px;">
-        <div class="row" style="justify-content:space-between; gap:8px;">
-          <span style="font-size:16px; font-weight:600; color:var(--amber);">Pending Review Comments (${totalPendingCount}):</span>
-          <button id="submitPendingReviewTopBtn" class="small primary submit-pending-review-btn" onclick="submitPendingReview()">Submit Pending Review (${totalPendingCount})</button>
-        </div>
-        ${ghPendingItems.map(({ thread: t, comment: c }) => `<div class="draft-chip github-pending-chip" data-comment-id="${esc(String(c.id ?? ''))}" data-thread-id="${esc(String(t.id ?? ''))}" onclick="if(!event.target.closest('button,a,input,textarea,select')) jumpToThreadById(${esc(JSON.stringify(String(t.id ?? '')))})">
-          <div style="min-width:0; flex:1;">
-            <div class="row" style="gap:6px;">
-              <span class="pill pill-amber pending-badge" style="padding:0 6px;">Pending (GitHub)</span>
-              <span class="mono" style="font-size:15px; color:var(--blue);">${esc(t.path)} : L${t.line ?? t.original_line ?? '?'} (${esc(t.side)})</span>
-              <span style="font-size:14px; color:var(--muted);">@${esc(c.author)}</span>
-            </div>
-            ${c.id ? renderEditableCommentBody("review_comment", c.id, c.body, "summary") : `<div class="comment-body">${formatCommentBody(c.body)}</div>`}
-          </div>
-          ${c.id ? `<div class="row" style="gap:4px;">${renderCommentEditBtn("review_comment", c.id, "summary")}${renderCommentDeleteBtn("review_comment", c.id, "summary")}</div>` : ""}
-        </div>`).join("")}
-      </div>`
-    : "";
 
   const mergeControlsHtml = prStateLower === "open"
     ? `<select id="mergeMethodSelect" title="Merge strategy" style="font-size:15.5px; padding:4px 8px;" onchange="syncMergeMethod(this.value)">
@@ -1928,7 +1894,6 @@ function renderActivePr() {
           <span>Submit PR Comment or Review</span>
           ${totalPendingCount ? `<span class="pill pill-amber">${totalPendingCount} pending inline comment(s)</span>` : ""}
         </div>
-        ${draftsHtml}
         <div class="row" style="gap:8px;">
           <div class="radio-group" id="reviewActionGroup">
             <label class="${selectedReviewAction === 'APPROVE' ? 'sel-approve' : ''}">
@@ -1977,16 +1942,6 @@ function selectReviewAction(action, toggle = false) {
       }
     });
   }
-}
-
-function jumpToThreadById(threadId) {
-  if (!threadId || typeof document === "undefined" || typeof document.querySelector !== "function") return false;
-  const escTid = (typeof CSS !== "undefined" && CSS && typeof CSS.escape === "function") ? CSS.escape(String(threadId)) : String(threadId);
-  const el = document.querySelector(`#filesDiffContainer .thread-box[data-thread-id="${escTid}"]`);
-  if (!el) return false;
-  selectActivePrCommentEl(el);
-  if (typeof el.scrollIntoView === "function") el.scrollIntoView({ block: "center" });
-  return true;
 }
 
 function submitSelectedReviewAction() {
@@ -3345,10 +3300,6 @@ function deleteSelectedPrComment() {
   }
   const box = resolveSelectedPrCommentBox();
   if (!box) {
-    if (_activePrCommentEl && _activePrCommentEl.classList && _activePrCommentEl.classList.contains("github-pending-chip")) {
-      const cid = _activePrCommentEl.dataset?.commentId ?? (typeof _activePrCommentEl.getAttribute === "function" ? _activePrCommentEl.getAttribute("data-comment-id") : "");
-      if (cid) return deleteCommentByKind("review_comment", String(cid));
-    }
     setStatus("No comment selected — use Comments ◀/▶ (Ctrl+D) first.", 2200);
     return false;
   }

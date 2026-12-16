@@ -1095,6 +1095,7 @@ mod tests {
         assert!(html.contains(".thread-box, .thread-comment, .draft-chip"));
         assert!(html.contains("/pending_comment"));
         assert!(!html.contains("Pending (local)"));
+        assert!(!html.contains("github-pending-chip"));
         assert!(html.contains("Alt+D / Alt+Shift+D for unresolved &amp; draft"));
 
         if let Ok(node) = which_node() {
