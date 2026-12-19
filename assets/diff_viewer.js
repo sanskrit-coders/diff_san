@@ -1457,6 +1457,17 @@ function _findPreferredDiffFindIdx(matches) {
   return 0;
 }
 
+let _diffFindTimer = null;
+function debouncedRunDiffFind(queryStr) {
+  if (typeof clearTimeout === "function") clearTimeout(_diffFindTimer);
+  if (typeof setTimeout !== "function") {
+    return runDiffFind(queryStr);
+  }
+  _diffFindTimer = setTimeout(() => {
+    runDiffFind(queryStr);
+  }, 120);
+}
+
 function runDiffFind(queryStr = null, { preserveIndex = false, scrollToActive = true } = {}) {
   const inp = typeof document !== "undefined" ? document.getElementById("diffFindInput") : null;
   const q = queryStr !== null ? String(queryStr) : String(inp ? inp.value : _diffFindQuery);
@@ -1483,7 +1494,7 @@ function stepDiffFind(delta = 1) {
 }
 
 const _DIFF_FIND_BAR_HTML = `
-  <label title="Find text or combining marks like ँ across spans (Ctrl+F)">🔍 <u class="sc-key sc-ctrl">F</u>ind: <input id="diffFindInput" type="text" placeholder="Find (ँ, ᳓, spans)..." oninput="runDiffFind(this.value)" onkeydown="if(event.key==='Enter'){event.preventDefault(); stepDiffFind(event.shiftKey ? -1 : 1);}else if(event.key==='Escape'){event.preventDefault(); event.stopPropagation(); closeDiffFindBar();}" /></label>
+  <label title="Find text or combining marks like ँ across spans (Ctrl+F)">🔍 <u class="sc-key sc-ctrl">F</u>ind: <input id="diffFindInput" type="text" placeholder="Find (ँ, ᳓, spans)..." oninput="debouncedRunDiffFind(this.value)" onkeydown="if(event.key==='Enter'){event.preventDefault(); stepDiffFind(event.shiftKey ? -1 : 1);}else if(event.key==='Escape'){event.preventDefault(); event.stopPropagation(); closeDiffFindBar();}" /></label>
   <span id="diffFindCount" class="diff-find-count"></span>
   <button id="diffFindPrevBtn" class="small" type="button" title="Previous match (Shift+Enter / Ctrl+Shift+G)" onclick="stepDiffFind(-1)">▲</button>
   <button id="diffFindNextBtn" class="small" type="button" title="Next match (Enter / Ctrl+G)" onclick="stepDiffFind(1)">▼</button>
