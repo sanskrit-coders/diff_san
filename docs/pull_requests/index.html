@@ -7550,8 +7550,18 @@ async function selectChangelist(sha) {
   }
 }
 
-function markPrUserActivity(now = Date.now()) {
+let _replyInputActivityTimer = null;
+function markPrUserActivity(now = Date.now(), isTypingReply = false) {
   _lastUserActivityAt = now;
+  if (isTypingReply) {
+    if (typeof clearTimeout === "function") clearTimeout(_replyInputActivityTimer);
+    _lastUserActivityAt = now + 15000; // extend idle grace period while typing in a reply box
+    if (typeof setTimeout === "function") {
+      _replyInputActivityTimer = setTimeout(() => {
+        _lastUserActivityAt = Date.now();
+      }, 20000);
+    }
+  }
 }
 
 function isPrTabInactive() {
@@ -7565,9 +7575,13 @@ function bindPrIdleActivityListeners() {
   if (_activityListenersBound || typeof window === "undefined" || typeof window.addEventListener !== "function") return;
   _activityListenersBound = true;
   const onAct = () => markPrUserActivity();
-  for (const evt of ["pointerdown", "mousedown", "mousemove", "keydown", "input", "change", "wheel", "touchstart"]) {
+  for (const evt of ["pointerdown", "mousedown", "mousemove", "keydown", "change", "wheel", "touchstart"]) {
     window.addEventListener(evt, onAct, { passive: true, capture: true });
   }
+  window.addEventListener("input", (ev) => {
+    const isReply = Boolean(ev?.target && typeof ev.target.closest === "function" && ev.target.closest(".reply-input, .review-textarea, .inline-composer"));
+    markPrUserActivity(Date.now(), isReply);
+  }, { passive: true, capture: true });
   const onVisibilityOrFocus = () => {
     void maybeAutoRefreshFromGithub();
   };
